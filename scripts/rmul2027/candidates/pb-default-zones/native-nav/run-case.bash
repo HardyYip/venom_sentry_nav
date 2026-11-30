@@ -10,6 +10,12 @@ if [[ -f /tmp/profile/candidate_nav.py ]]; then entry=/trial/branch_decision.py;
 pids=()
 cleanup() {
     for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done
+    # Gazebo can linger during GPU teardown. Bound shutdown inside this case's PID namespace.
+    for ((attempt=0; attempt<40; attempt++)); do
+        [[ -z $(jobs -pr) ]] && break
+        sleep .1
+    done
+    for pid in $(jobs -pr); do kill -KILL "$pid" 2>/dev/null || true; done
     for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
 }
 trap cleanup EXIT
@@ -29,4 +35,4 @@ start smoother.log /baseline/planner-install/nav2_velocity_smoother/lib/nav2_vel
 start bt.log /opt/ros/humble/lib/nav2_bt_navigator/bt_navigator --ros-args --params-file "$out/nav.yaml"
 start behaviors.log /opt/ros/humble/lib/nav2_behaviors/behavior_server --ros-args --params-file "$out/nav.yaml" -r cmd_vel:=nav_cmd
 start lifecycle.log /opt/ros/humble/lib/nav2_lifecycle_manager/lifecycle_manager --ros-args -p autostart:=true -p 'node_names:=[planner_server, controller_server, velocity_smoother, behavior_server, bt_navigator]' -p use_sim_time:=true
-timeout 180 python3 -u "$entry" "$out" > "$out/evaluate.log" 2>&1
+timeout -k 5 180 python3 -u "$entry" "$out" > "$out/evaluate.log" 2>&1
