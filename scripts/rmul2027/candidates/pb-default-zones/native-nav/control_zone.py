@@ -21,7 +21,7 @@ def write_marker(name, now):
     marker.replace(out/(name+'.json'))
 
 
-class CaptureTrial(Trial):
+class ControlZoneDecision:
     def __init__(self):
         super().__init__()
         self.referee = RefereeState()
@@ -88,8 +88,11 @@ class CaptureTrial(Trial):
             return False
         if self.static_clearance(position) < self.zone['required_static_clearance_m']:
             return False
-        self.goal = position
+        self.set_navigation_goal(position)
         return True
+
+    def set_navigation_goal(self, position):
+        self.goal = position
 
     def await_stop(self):
         stopped = None
@@ -185,6 +188,10 @@ class CaptureTrial(Trial):
                            owner=self.referee.latest[FIELD][2][self.zone_name]['owner'])
                 return
         self.event('capture_unconfirmed', zone=self.zone_name)
+
+
+class CaptureTrial(ControlZoneDecision, Trial):
+    pass
 
 
 if __name__ == '__main__':

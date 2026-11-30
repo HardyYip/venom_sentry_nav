@@ -21,3 +21,7 @@
 在 native-nav 下执行 `bash pb/build.sh /path/to/behaviortree-install` 可从源码构建仿真行为树程序。单独核对树时，运行 `python3 pb/check-default.py /path/to/upstream-source.tar.gz`。
 
 完整 Gazebo 复跑使用此前 CAD 仿真环境。运行 run-tests.py 前，将 ODIN_RUNTIME 指向包含 root、omni、pb_nav2_plugins、field-models 和 gfx 的已有运行环境，NAV_BASELINE 指向包含 planner-install 的既有基线，NAV_FIXTURE_ASSETS 指向包含 cad、map、safety-install 的已验收夹具目录。启动脚本按 fixture-assets.sha256 检验输入文件。候选分支提供决策树、源码、测试场景描述和六场摘要，模型、栅格、预编译运行库和逐帧原始记录保存在原仿真工作区。
+
+## 候选决策入口
+
+在本目录运行 `./run_nav.bash` 可由默认 RMUL 树选中央区并完成一场 CAD 仿真。首次运行需设置 BTCPP_PREFIX 或预先执行 pb/build.sh。可将 central-capture、referee-loss、match-finished、rfid-missing 等用例名传给入口。其他导航候选的同名入口加载本包的同一份树和决策程序，同时挂载该分支已验收的 Nav2 参数、双雷达配置和导航节点。贴边分支在树派发目标后才按实际路程设置贴边限速。每轮输出目录内可核对 candidate-profile.json、navigation.json 和 trace.jsonl。

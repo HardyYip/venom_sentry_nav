@@ -175,6 +175,11 @@ class Trial(Node):
             raise RuntimeError('NavigateToPose rejected')
         return handle
 
+    def save_evidence(self):
+        (out/'cad-ego-odom.json').write_text(json.dumps(self.ego_history))
+        (out/'speed-odom.json').write_text(json.dumps(self.speed_history))
+        self.lidar_log.close()
+
     def at_rest(self):
         return max(self.measured_speed, self.last_cmd, self.yaw_rate, self.angular_cmd) < .03
 
@@ -320,12 +325,10 @@ def main(node_class=Trial):
         report = dict(error=error, distance_to_goal=final_error, stop_seconds=stopped_seconds,
                       odom_peak=trial.peak, cmd_peak=trial.peak_cmd, contacts=trial.contacts,
                       cloud_frames=trial.count, obstacle_returns=trial.returns, plans=trial.plan_count)
-        (out/'cad-ego-odom.json').write_text(json.dumps(trial.ego_history))
-        (out/'speed-odom.json').write_text(json.dumps(trial.speed_history))
+        trial.save_evidence()
         (out/'commands.json').write_text(json.dumps(trial.commands))
         (out/'trajectory.json').write_text(json.dumps(trial.samples))
         (out/'navigation-result.json').write_text(json.dumps(report, indent=2))
-        trial.lidar_log.close()
         trial.trace.close()
         trial.destroy_node()
         rclpy.shutdown()
