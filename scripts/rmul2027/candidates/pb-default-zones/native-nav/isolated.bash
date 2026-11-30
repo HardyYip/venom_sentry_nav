@@ -7,8 +7,8 @@ assets=${NAV_FIXTURE_ASSETS:-$here}
 runtime=${ODIN_RUNTIME:-$here/../runtime}
 profile=()
 if [[ -n ${PB_NAV_BACKEND:-} ]]; then
-    profile=(--ro-bind "$PB_NAV_BACKEND" /profile/candidate_nav.py
-             --ro-bind "$PB_NAV_SAMPLE" /profile/sample
+    profile=(--ro-bind "$PB_NAV_BACKEND" /tmp/profile/candidate_nav.py
+             --ro-bind "$PB_NAV_SAMPLE" /tmp/profile/sample
              --setenv PB_SMOOTHER_INPUT "${PB_SMOOTHER_INPUT:?missing smoother input}")
 fi
 devices=()

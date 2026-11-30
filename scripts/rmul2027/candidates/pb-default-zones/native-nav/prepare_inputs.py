@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 case_path = Path('case.json')
 case = json.loads(case_path.read_text())
-profile = Path('/profile/sample')
+profile = Path('/tmp/profile/sample')
 if profile.exists():
     shutil.copyfile(profile/'nav.yaml', 'nav.yaml')
     world = ET.parse('world.sdf')
@@ -28,7 +28,7 @@ if profile.exists():
     case_path.write_text(json.dumps(case)+'\n')
     metadata = dict(sensor_poses=qualified, smoother_input=os.environ['PB_SMOOTHER_INPUT'],
                     nav_sha256=hashlib.sha256(Path('nav.yaml').read_bytes()).hexdigest(),
-                    backend_sha256=hashlib.sha256(Path('/profile/candidate_nav.py').read_bytes()).hexdigest())
+                    backend_sha256=hashlib.sha256(Path('/tmp/profile/candidate_nav.py').read_bytes()).hexdigest())
     Path('candidate-profile.json').write_text(json.dumps(metadata, indent=2)+'\n')
 navigation = {key: case[key] for key in ('start', 'poses', 'chassis_polygon')}
 Path('navigation.json').write_text(json.dumps(navigation)+'\n')

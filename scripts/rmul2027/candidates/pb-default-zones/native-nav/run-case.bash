@@ -6,7 +6,7 @@ cp "/trial/fixtures/$name/"{world.sdf,case.json} /trial/nav.yaml /trial/zones.js
 cd "$out"
 python3 /trial/prepare_inputs.py
 entry=/trial/control_zone.py
-if [[ -f /profile/candidate_nav.py ]]; then entry=/trial/branch_decision.py; fi
+if [[ -f /tmp/profile/candidate_nav.py ]]; then entry=/trial/branch_decision.py; fi
 pids=()
 cleanup() {
     for pid in "${pids[@]}"; do kill -TERM "$pid" 2>/dev/null || true; done

@@ -8,7 +8,7 @@ from scipy.ndimage import distance_transform_edt
 from control_zone import ControlZoneDecision
 from evaluate import Trial as SharedTrial, main, out
 
-sys.path.insert(0, '/profile')
+sys.path.insert(0, '/tmp/profile')
 from candidate_nav import Trial as CandidateNavigation
 
 
