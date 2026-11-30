@@ -1,8 +1,12 @@
 # 2.50 m/s 独立导航仿真候选
 
+## 默认决策仿真
+
+运行 `./run_nav.bash`，由北极熊默认树在开赛后选择中央区。它加载本候选的 Nav2 参数、双雷达配置和控制链。复跑多个状态可执行 `./run_nav.bash central-capture referee-loss match-finished rfid-missing`。树和裁判输入维护在[共用决策包](../pb-default-zones/README.md)，CAD 地图、运行缓存以及 BTCPP_PREFIX 的准备方式也见该说明。
+
 配置基于正式 2.00 m/s 版 `3eb64d3`。独立 Gazebo 全向底盘沿用正式版 ODIN 安装姿态（参考轴下俯 10°）。控制器和速度平滑器使用 2.50 m/s 平移合速度上限、1.75 m/s² 平面加速度上限。候选参数覆盖项见 [speed.yaml](native-nav/speed.yaml)，实际加载配置的一个样本见 [nav.yaml](native-nav/nav-20261127-112203-117964551/left-far-01/nav.yaml)。
 
-在有用户命名空间、NVIDIA GPU 和 bubblewrap 的原验收机执行 `./run_nav.bash`。复跑前，将已验收的 Jammy/Humble/Fortress 缓存链接到本目录的 runtime（包含 root、omni、pb_nav2_plugins、field-models、gfx），并把完整测试归档链接到 ../c072-verify-headon-planar-accel-20261123。native-nav/safety-install/lib 需要 PoseFresh 插件，可从原验收环境恢复或在同一 Humble 环境中从 native-nav/safety-src 构建。运行缓存、归档和已编译插件需在本机提供，依赖指纹见 [preflight.json](native-nav/preflight.json)。入口创建新目录，执行碰撞检测阳性对照、12 场固定障碍、3 场对向移动障碍、28 米纵向直线、约 28.3 米对角线自主导航和独立速度平滑器台架。到点判据为位置误差小于 0.12 m 并连续至少 1 s 停稳，障碍物净距须大于 0.05 m。
+在有用户命名空间、NVIDIA GPU 和 bubblewrap 的原验收机执行 `./run_nav.bash --regression`。复跑前，将已验收的 Jammy/Humble/Fortress 缓存链接到本目录的 runtime（包含 root、omni、pb_nav2_plugins、field-models、gfx），并把完整测试归档链接到 ../c072-verify-headon-planar-accel-20261123。native-nav/safety-install/lib 需要 PoseFresh 插件，可从原验收环境恢复或在同一 Humble 环境中从 native-nav/safety-src 构建。运行缓存、归档和已编译插件需在本机提供，依赖指纹见 [preflight.json](native-nav/preflight.json)。入口创建新目录，执行碰撞检测阳性对照、12 场固定障碍、3 场对向移动障碍、28 米纵向直线、约 28.3 米对角线自主导航和独立速度平滑器台架。到点判据为位置误差小于 0.12 m 并连续至少 1 s 停稳，障碍物净距须大于 0.05 m。
 
 直线导航测量规划器和控制器在空旷路线主动选择的速度。台架给仿真底盘的速度平滑器输入超过上限的斜向请求，从速度命令和 Gazebo 里程计检查限速、持续速度和停车。20 Hz 速度命令相邻样本的平面向量变化上限为 0.0875 m/s。实车加速度和原车完整定位仍待验证。
 

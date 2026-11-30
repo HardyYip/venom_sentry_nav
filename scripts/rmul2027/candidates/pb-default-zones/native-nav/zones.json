@@ -1,0 +1,65 @@
+{
+  "rule_version": "V1.0.0 20261015",
+  "pose_frame": "map",
+  "field_origin_in_map": [
+    -1.2,
+    -7.0
+  ],
+  "map_sha256": "c1dac3e222bae35d6542072b659fe6f4ed38d2ccd112734161124d45194a988e",
+  "zones": {
+    "red_highland": {
+      "field_center": [
+        3.5,
+        4.8
+      ],
+      "map_center": [
+        2.3,
+        -2.2
+      ],
+      "size_m": 1.2,
+      "nominal_geometry": true,
+      "required_static_clearance_m": 0.5,
+      "arrival_tolerance_m": 0.12,
+      "goal_map": null,
+      "static_clearance_m": null,
+      "allowed_on_current_map": false
+    },
+    "central": {
+      "field_center": [
+        6.0,
+        4.0
+      ],
+      "map_center": [
+        4.8,
+        -3.0
+      ],
+      "size_m": 3.0,
+      "nominal_geometry": true,
+      "required_static_clearance_m": 0.5,
+      "arrival_tolerance_m": 0.12,
+      "goal_map": [
+        4.8,
+        -3.0
+      ],
+      "static_clearance_m": 1.4499999999999997,
+      "allowed_on_current_map": true
+    },
+    "blue_highland": {
+      "field_center": [
+        8.5,
+        3.2
+      ],
+      "map_center": [
+        7.3,
+        -3.8
+      ],
+      "size_m": 1.2,
+      "nominal_geometry": true,
+      "required_static_clearance_m": 0.5,
+      "arrival_tolerance_m": 0.12,
+      "goal_map": null,
+      "static_clearance_m": null,
+      "allowed_on_current_map": false
+    }
+  }
+}
