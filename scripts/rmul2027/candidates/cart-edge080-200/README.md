@@ -1,5 +1,9 @@
 # 2.0 m/s 玩具小车贴边仿真
 
+## 默认决策仿真
+
+运行 `./run_nav.bash`，由北极熊默认树在开赛后选择中央区。它加载本候选的 Nav2 参数、双雷达配置和控制链。复跑多个状态可执行 `./run_nav.bash central-capture referee-loss match-finished rfid-missing`。树和裁判输入维护在[共用决策包](../pb-default-zones/README.md)，CAD 地图、运行缓存以及 BTCPP_PREFIX 的准备方式也见该说明。
+
 本候选保存 2026 年 11 月 27 日 13:29 完成的 Gazebo 小车仿真。控制器请求经过贴边限速，再由平滑器输出给虚拟底盘。平移速度上限为 2.0 m/s。
 
 | 测量项 | 本轮结果 |
