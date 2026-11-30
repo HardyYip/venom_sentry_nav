@@ -1,0 +1,322 @@
+{
+  "requested": 6,
+  "finished": 6,
+  "passed": 6,
+  "results": [
+    {
+      "case": "central-capture",
+      "exit": 0,
+      "passed": true,
+      "error": null,
+      "distance_to_goal": 0.0774494482660318,
+      "stop_seconds": 2.0,
+      "odom_peak": 1.9858847658436132,
+      "cmd_peak": 1.985884765843571,
+      "contacts": 0,
+      "cloud_frames": {
+        "odin": 148,
+        "mid": 297
+      },
+      "obstacle_returns": {
+        "odin": 110187,
+        "mid": 390916
+      },
+      "plans": 25,
+      "tree_outputs": [
+        {
+          "event": "pb_tree_output",
+          "time": 1.352,
+          "tree": "rmul_2025",
+          "phase": 0,
+          "pose": null,
+          "cart_ready": true
+        },
+        {
+          "event": "pb_tree_output",
+          "time": 4.178,
+          "tree": "rmul_2025",
+          "phase": 4,
+          "pose": [
+            4.8,
+            -3.0,
+            0.0
+          ],
+          "cart_ready": true
+        }
+      ],
+      "expected": "zone_captured",
+      "observed_events": [
+        "ready",
+        "referee_received",
+        "pb_tree_output",
+        "match_running",
+        "zone_goal_sent",
+        "zone_arrived",
+        "rfid_confirmed",
+        "zone_captured"
+      ]
+    },
+    {
+      "case": "red-highland",
+      "exit": 0,
+      "passed": true,
+      "error": null,
+      "distance_to_goal": 0.07575606373052336,
+      "stop_seconds": 2.1999999999999993,
+      "odom_peak": 1.9885464739009007,
+      "cmd_peak": 1.9885464739009222,
+      "contacts": 0,
+      "cloud_frames": {
+        "odin": 138,
+        "mid": 277
+      },
+      "obstacle_returns": {
+        "odin": 104401,
+        "mid": 355028
+      },
+      "plans": 24,
+      "tree_outputs": [
+        {
+          "event": "pb_tree_output",
+          "time": 1.0,
+          "tree": "rmul_2025",
+          "phase": 0,
+          "pose": null,
+          "cart_ready": true
+        },
+        {
+          "event": "pb_tree_output",
+          "time": 3.0220000000000002,
+          "tree": "rmul_2025",
+          "phase": 4,
+          "pose": [
+            4.8,
+            -3.0,
+            0.0
+          ],
+          "cart_ready": true
+        }
+      ],
+      "expected": "zone_captured",
+      "observed_events": [
+        "ready",
+        "referee_received",
+        "pb_tree_output",
+        "match_running",
+        "zone_goal_sent",
+        "zone_arrived",
+        "rfid_confirmed",
+        "zone_captured"
+      ]
+    },
+    {
+      "case": "blue-highland",
+      "exit": 0,
+      "passed": true,
+      "error": null,
+      "distance_to_goal": 0.07838631150753514,
+      "stop_seconds": 2.1999999999999993,
+      "odom_peak": 1.9887061982078686,
+      "cmd_peak": 1.988706198207868,
+      "contacts": 0,
+      "cloud_frames": {
+        "odin": 138,
+        "mid": 272
+      },
+      "obstacle_returns": {
+        "odin": 103596,
+        "mid": 348315
+      },
+      "plans": 25,
+      "tree_outputs": [
+        {
+          "event": "pb_tree_output",
+          "time": 1.0,
+          "tree": "rmul_2025",
+          "phase": 0,
+          "pose": null,
+          "cart_ready": true
+        },
+        {
+          "event": "pb_tree_output",
+          "time": 3.0260000000000002,
+          "tree": "rmul_2025",
+          "phase": 4,
+          "pose": [
+            4.8,
+            -3.0,
+            0.0
+          ],
+          "cart_ready": true
+        }
+      ],
+      "expected": "zone_captured",
+      "observed_events": [
+        "ready",
+        "referee_received",
+        "pb_tree_output",
+        "match_running",
+        "zone_goal_sent",
+        "zone_arrived",
+        "rfid_confirmed",
+        "zone_captured"
+      ]
+    },
+    {
+      "case": "referee-loss",
+      "exit": 0,
+      "passed": true,
+      "error": null,
+      "distance_to_goal": 2.471894574856753,
+      "stop_seconds": 1.2000000000000002,
+      "odom_peak": 1.9990027525479879,
+      "cmd_peak": 1.999002752547998,
+      "contacts": 0,
+      "cloud_frames": {
+        "odin": 72,
+        "mid": 142
+      },
+      "obstacle_returns": {
+        "odin": 43441,
+        "mid": 194066
+      },
+      "plans": 5,
+      "tree_outputs": [
+        {
+          "event": "pb_tree_output",
+          "time": 1.0,
+          "tree": "rmul_2025",
+          "phase": 0,
+          "pose": null,
+          "cart_ready": true
+        },
+        {
+          "event": "pb_tree_output",
+          "time": 3.0220000000000002,
+          "tree": "rmul_2025",
+          "phase": 4,
+          "pose": [
+            4.8,
+            -3.0,
+            0.0
+          ],
+          "cart_ready": true
+        }
+      ],
+      "expected": "protected_stop",
+      "observed_events": [
+        "ready",
+        "referee_received",
+        "pb_tree_output",
+        "match_running",
+        "zone_goal_sent",
+        "navigation_cancel",
+        "protected_stop"
+      ]
+    },
+    {
+      "case": "match-finished",
+      "exit": 0,
+      "passed": true,
+      "error": null,
+      "distance_to_goal": 2.3243504063926492,
+      "stop_seconds": 1.1999999999999993,
+      "odom_peak": 1.987146116213282,
+      "cmd_peak": 1.9871461162132837,
+      "contacts": 0,
+      "cloud_frames": {
+        "odin": 81,
+        "mid": 167
+      },
+      "obstacle_returns": {
+        "odin": 50025,
+        "mid": 236486
+      },
+      "plans": 6,
+      "tree_outputs": [
+        {
+          "event": "pb_tree_output",
+          "time": 1.274,
+          "tree": "rmul_2025",
+          "phase": 0,
+          "pose": null,
+          "cart_ready": true
+        },
+        {
+          "event": "pb_tree_output",
+          "time": 4.0920000000000005,
+          "tree": "rmul_2025",
+          "phase": 4,
+          "pose": [
+            4.8,
+            -3.0,
+            0.0
+          ],
+          "cart_ready": true
+        }
+      ],
+      "expected": "protected_stop",
+      "observed_events": [
+        "ready",
+        "referee_received",
+        "pb_tree_output",
+        "match_running",
+        "zone_goal_sent",
+        "navigation_cancel",
+        "protected_stop"
+      ]
+    },
+    {
+      "case": "rfid-missing",
+      "exit": 0,
+      "passed": true,
+      "error": null,
+      "distance_to_goal": 0.07205587651623849,
+      "stop_seconds": 10.2,
+      "odom_peak": 1.9860489935631835,
+      "cmd_peak": 1.9860489935632215,
+      "contacts": 0,
+      "cloud_frames": {
+        "odin": 232,
+        "mid": 458
+      },
+      "obstacle_returns": {
+        "odin": 192549,
+        "mid": 559506
+      },
+      "plans": 25,
+      "tree_outputs": [
+        {
+          "event": "pb_tree_output",
+          "time": 1.332,
+          "tree": "rmul_2025",
+          "phase": 0,
+          "pose": null,
+          "cart_ready": true
+        },
+        {
+          "event": "pb_tree_output",
+          "time": 4.166,
+          "tree": "rmul_2025",
+          "phase": 4,
+          "pose": [
+            4.8,
+            -3.0,
+            0.0
+          ],
+          "cart_ready": true
+        }
+      ],
+      "expected": "capture_unconfirmed",
+      "observed_events": [
+        "ready",
+        "referee_received",
+        "pb_tree_output",
+        "match_running",
+        "zone_goal_sent",
+        "zone_arrived",
+        "capture_unconfirmed"
+      ]
+    }
+  ]
+}
