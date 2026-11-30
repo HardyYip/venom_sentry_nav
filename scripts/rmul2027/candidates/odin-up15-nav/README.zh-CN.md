@@ -1,11 +1,15 @@
 # ODIN 上仰 15° 的独立导航候选
 
+## 默认决策仿真
+
+运行 `./run_nav.bash`，由北极熊默认树在开赛后选择中央区。它加载本候选的 Nav2 参数、双雷达配置和控制链。复跑多个状态可执行 `./run_nav.bash central-capture referee-loss match-finished rfid-missing`。树和裁判输入维护在[共用决策包](../pb-default-zones/README.md)，CAD 地图、运行缓存以及 BTCPP_PREFIX 的准备方式也见该说明。
+
 此入口使用本机 Gazebo Fortress 6.18.0、ROS 2 Humble 和无发射组件的全向测试底盘。默认 2.00 m/s 版本另有自己的入口。
 
 从本目录运行以下命令。每次运行创建新结果目录，每场在独立的网络与进程命名空间内冷启动。整轮通过后，审计程序复查逐场轨迹、停车、控制参数、角度和输入指纹。
 
 ```bash
-./run_nav.bash
+./run_nav.bash --regression
 ```
 
 ## 仿真配置

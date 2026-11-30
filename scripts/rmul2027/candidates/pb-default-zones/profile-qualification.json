@@ -1,0 +1,389 @@
+{
+  "sim/odin-up15-nav-candidate-20261127": {
+    "source_case": "mission-20261130-222507-448400273",
+    "tree_blob": "25312506a013e81ae0f7e630efa7fb8bfe057684",
+    "cases": [
+      {
+        "case": "central-capture",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.0,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07638
+      },
+      {
+        "case": "referee-loss",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "referee_stale"
+      },
+      {
+        "case": "match-finished",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "not_running"
+      },
+      {
+        "case": "rfid-missing",
+        "event": "capture_unconfirmed",
+        "contact_count": 0,
+        "stop_s": 10.4,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07653
+      },
+      {
+        "case": "red-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 1.4,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07407
+      },
+      {
+        "case": "blue-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07281
+      }
+    ],
+    "nav_sha256": "e7fd29503ff0616bce1a63f283750027841a64fe2a59a2c8fa5eb403b0b94221",
+    "speed_limit_m_s": 2.0,
+    "smoother_input": "nav_cmd"
+  },
+  "sim/nav-cart-250-candidate-20261127": {
+    "source_case": "mission-20261130-222507-448821236",
+    "tree_blob": "25312506a013e81ae0f7e630efa7fb8bfe057684",
+    "cases": [
+      {
+        "case": "central-capture",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.0,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07494
+      },
+      {
+        "case": "referee-loss",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "referee_stale"
+      },
+      {
+        "case": "match-finished",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "not_running"
+      },
+      {
+        "case": "rfid-missing",
+        "event": "capture_unconfirmed",
+        "contact_count": 0,
+        "stop_s": 10.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07593
+      },
+      {
+        "case": "red-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07506
+      },
+      {
+        "case": "blue-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 1.4,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.0749
+      }
+    ],
+    "nav_sha256": "6440ce7a05981f86bdd308762be0bbacdc4c7b9985252a742df2a1a518804c86",
+    "speed_limit_m_s": 2.5,
+    "smoother_input": "nav_cmd"
+  },
+  "sim/nav-cart-200-edge080-candidate": {
+    "source_case": "mission-20261130-222649-994791873",
+    "tree_blob": "25312506a013e81ae0f7e630efa7fb8bfe057684",
+    "cases": [
+      {
+        "case": "central-capture",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 1.4,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07331,
+        "edge_samples": 9
+      },
+      {
+        "case": "referee-loss",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "referee_stale",
+        "edge_samples": 0
+      },
+      {
+        "case": "match-finished",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "not_running",
+        "edge_samples": 0
+      },
+      {
+        "case": "rfid-missing",
+        "event": "capture_unconfirmed",
+        "contact_count": 0,
+        "stop_s": 10.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07432,
+        "edge_samples": 10
+      },
+      {
+        "case": "red-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07196,
+        "edge_samples": 9
+      },
+      {
+        "case": "blue-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.0,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07642,
+        "edge_samples": 8
+      }
+    ],
+    "nav_sha256": "fd3b378bb75316eede9eefb95e868cb78518d0f7d8080c4ec3affd7a7f226e96",
+    "speed_limit_m_s": 2.0,
+    "smoother_input": "profiled_nav_cmd"
+  },
+  "sim/nav-cart-250-edge080-candidate": {
+    "source_case": "mission-20261130-222650-519751251",
+    "tree_blob": "25312506a013e81ae0f7e630efa7fb8bfe057684",
+    "cases": [
+      {
+        "case": "central-capture",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07472,
+        "edge_samples": 9
+      },
+      {
+        "case": "referee-loss",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "referee_stale",
+        "edge_samples": 0
+      },
+      {
+        "case": "match-finished",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.4,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "not_running",
+        "edge_samples": 0
+      },
+      {
+        "case": "rfid-missing",
+        "event": "capture_unconfirmed",
+        "contact_count": 0,
+        "stop_s": 10.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07653,
+        "edge_samples": 10
+      },
+      {
+        "case": "red-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.0,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07741,
+        "edge_samples": 10
+      },
+      {
+        "case": "blue-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.0,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.0763,
+        "edge_samples": 9
+      }
+    ],
+    "nav_sha256": "6440ce7a05981f86bdd308762be0bbacdc4c7b9985252a742df2a1a518804c86",
+    "speed_limit_m_s": 2.5,
+    "smoother_input": "profiled_nav_cmd"
+  },
+  "sim/pb-default-zones-candidate-20261130": {
+    "source_case": "mission-20261130-222831-770283135",
+    "tree_blob": "25312506a013e81ae0f7e630efa7fb8bfe057684",
+    "cases": [
+      {
+        "case": "central-capture",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07586
+      },
+      {
+        "case": "referee-loss",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "referee_stale"
+      },
+      {
+        "case": "match-finished",
+        "event": "protected_stop",
+        "contact_count": 0,
+        "stop_s": 1.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "reason": "not_running"
+      },
+      {
+        "case": "rfid-missing",
+        "event": "capture_unconfirmed",
+        "contact_count": 0,
+        "stop_s": 10.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07744
+      },
+      {
+        "case": "red-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.2,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07506
+      },
+      {
+        "case": "blue-highland",
+        "event": "zone_captured",
+        "contact_count": 0,
+        "stop_s": 2.0,
+        "goal_map": [
+          4.8,
+          -3.0
+        ],
+        "arrival_error_m": 0.07338
+      }
+    ],
+    "nav_sha256": "e7fd29503ff0616bce1a63f283750027841a64fe2a59a2c8fa5eb403b0b94221",
+    "speed_limit_m_s": 2.0,
+    "smoother_input": "nav_cmd"
+  }
+}
