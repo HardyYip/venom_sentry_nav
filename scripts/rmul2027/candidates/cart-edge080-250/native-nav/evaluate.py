@@ -24,7 +24,11 @@ from sensor_msgs.msg import PointCloud2, PointField
 from tf2_ros import TransformBroadcaster, StaticTransformBroadcaster
 
 out = Path(sys.argv[1])
-case = json.loads((out/'case.json').read_text())
+# Only the regression entry owns a scripted goal and optional moving fixture.
+if __name__ == '__main__':
+    case = json.loads((out/'case.json').read_text())
+else:
+    case = dict(json.loads((out/'navigation.json').read_text()), moving=False, boxes=[])
 def stamp(msg): return msg.sec + msg.nanosec*1e-9
 def rot(r,p,y):
     a,b,c,d,e,f=math.cos(r), math.sin(r), math.cos(p),math.sin(p),math.cos(y),math.sin(y)
@@ -46,14 +50,14 @@ class Trial(Node):
         self.static_dist = distance_transform_edt(self.base != 100) * meta['resolution']
         self.recent_clouds = {}
         self.edge_requests = []
-        self.goal_length = float(np.linalg.norm(case['goal']))
-        total = self.goal_length / 0.8
-        self.wall_cruise = 2 * self.goal_length / (total + math.sqrt(total**2 - 4*self.goal_length/1.75))
+        self.wall_cruise = 0.
+        if 'goal' in case:
+            self.set_edge_goal(case['goal'])
         self.profile_pub = self.create_publisher(Twist, 'profiled_nav_cmd', 10)
         self.create_subscription(Twist, 'nav_cmd', self.profile_command, 20)
         self.origin=np.asarray(meta['origin'][:2])-np.asarray(case['start'])
         self.res=meta['resolution'];self.contacts=0;self.peak=0.;self.peak_cmd=0.;self.commands=[]
-        self.gap=math.inf;self.measured_speed=0.;self.goal=np.array(case['goal'])
+        self.gap=math.inf;self.measured_speed=0.;self.goal=np.array(case.get('goal', [0., 0.]))
         self.last_cmd=math.inf;self.map_sent=False;self.moving_started=None
         self.samples=[];self.plan_count=0;self.box_history=[];self.handles=[];self.trace=(out/'trace.jsonl').open('w')
         self.broadcaster=TransformBroadcaster(self);self.static=StaticTransformBroadcaster(self)
@@ -69,18 +73,25 @@ class Trial(Node):
         self.static.sendTransform(transforms)
         qos=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.empty_pub=self.create_publisher(OccupancyGrid,'map',qos)
-        self.box_cmd=self.create_publisher(Twist,'/box/cmd',10)
+        if __name__ == '__main__':
+            self.box_cmd=self.create_publisher(Twist,'/box/cmd',10)
         self.cloud_pub={}
         for key,topic in [('odin','odin/obstacles'),('mid','mid/geometric_obstacles')]:
             self.cloud_pub[key]=self.create_publisher(PointCloud2,topic,qos_profile_sensor_data)
             self.create_subscription(PointCloud2,'/'+key+'/scan/points',lambda msg,k=key:self.cloud(k,msg),qos_profile_sensor_data)
         self.create_subscription(Odometry,'/cart/odom',self.pose,qos_profile_sensor_data)
-        self.create_subscription(Odometry,'/box/odom',self.box_pose,qos_profile_sensor_data)
+        if __name__ == '__main__':
+            self.create_subscription(Odometry,'/box/odom',self.box_pose,qos_profile_sensor_data)
         self.create_subscription(Contacts,'/world/navigation/model/cart/link/body/sensor/contacts/contact',self.touch,qos_profile_sensor_data)
         self.create_subscription(Twist,'/cart/cmd',self.command,10)
         self.create_timer(.15,self.publish_map)
         self.navigator=ActionClient(self,NavigateToPose,'navigate_to_pose')
         self.create_subscription(NavPath,'plan',self.new_plan,10)
+    def set_edge_goal(self, goal):
+        self.goal_length = float(np.linalg.norm(goal))
+        total = self.goal_length / 0.8
+        self.wall_cruise = 2 * self.goal_length / (total + math.sqrt(total**2 - 4*self.goal_length/1.75))
+
     def profile_command(self, msg):
         # The wall bench supplies a longitudinal speed reference. Nav2 owns steering,
         # collision avoidance, and braking. Its lower velocity requests have priority.
@@ -199,29 +210,30 @@ class Trial(Node):
                 if stopped is None:stopped=now;self.event('goal_response',status=status)
                 if now-stopped>=1.8 and self.measured_speed<.03 and self.last_cmd<.03:return
         raise TimeoutError('did not reach goal')
-rclpy.init(args=['--ros-args','-p','use_sim_time:=true'])
-trial=Trial();error=None
-try:trial.run()
-except Exception as exc:error=repr(exc)
-finally:
-    final=trial.odom[-1][1] if trial.odom else np.array([math.nan,math.nan])
-    final_error=float(np.linalg.norm(final-trial.goal))
-    stopped_seconds=0.
-    if trial.samples:
-        for sample in reversed(trial.samples):
-            if sample[3]>=.03 or sample[4]>=.03:break
-            stopped_seconds=trial.samples[-1][0]-sample[0]
-    box_travel=float(np.linalg.norm(np.array(trial.box_history[-1][1:])-np.array(trial.box_history[0][1:]))) if trial.box_history else 0.
-    box_speed=None
-    if case['moving'] and trial.moving_started is not None:
-        window=np.asarray([s for s in trial.box_history if trial.moving_started+.2<s[0]<trial.moving_started+case['trajectory']['duration_s']-.2])
-        if len(window)>10:
-            box_speed=float(np.linalg.norm(np.polyfit(window[:,0]-window[0,0],window[:,1:],1)[0]))
-    passed=error is None and final_error<=.12 and stopped_seconds>=1. and trial.contacts==0 and trial.gap>.05 and all(trial.count.values()) and trial.peak>.1 and trial.peak_cmd<=2.500001 and trial.peak<=2.515 and (not case['moving'] or (box_travel>=3.4 and box_speed is not None and abs(box_speed-.5)<.05))
-    report=dict(passed=bool(passed),error=error,case=case['name'],distance_to_goal=final_error,stop_seconds=stopped_seconds,odom_peak=trial.peak,cmd_peak=trial.peak_cmd,contacts=trial.contacts,gap=trial.gap,cloud_frames=trial.count,obstacle_returns=trial.returns,plans=trial.plan_count,box_travel=box_travel,box_speed=box_speed)
-    (out/'box-odom.json').write_text(json.dumps(trial.box_history))
-    (out/'edge-requests.json').write_text(json.dumps(trial.edge_requests))
-    (out/'commands.json').write_text(json.dumps(trial.commands))
-    (out/'result.json').write_text(json.dumps(report,indent=2));(out/'trajectory.json').write_text(json.dumps(trial.samples));print(report,flush=True)
-    trial.destroy_node();rclpy.shutdown()
-sys.exit(0 if passed else 1)
+if __name__ == '__main__':
+    rclpy.init(args=['--ros-args','-p','use_sim_time:=true'])
+    trial=Trial();error=None
+    try:trial.run()
+    except Exception as exc:error=repr(exc)
+    finally:
+        final=trial.odom[-1][1] if trial.odom else np.array([math.nan,math.nan])
+        final_error=float(np.linalg.norm(final-trial.goal))
+        stopped_seconds=0.
+        if trial.samples:
+            for sample in reversed(trial.samples):
+                if sample[3]>=.03 or sample[4]>=.03:break
+                stopped_seconds=trial.samples[-1][0]-sample[0]
+        box_travel=float(np.linalg.norm(np.array(trial.box_history[-1][1:])-np.array(trial.box_history[0][1:]))) if trial.box_history else 0.
+        box_speed=None
+        if case['moving'] and trial.moving_started is not None:
+            window=np.asarray([s for s in trial.box_history if trial.moving_started+.2<s[0]<trial.moving_started+case['trajectory']['duration_s']-.2])
+            if len(window)>10:
+                box_speed=float(np.linalg.norm(np.polyfit(window[:,0]-window[0,0],window[:,1:],1)[0]))
+        passed=error is None and final_error<=.12 and stopped_seconds>=1. and trial.contacts==0 and trial.gap>.05 and all(trial.count.values()) and trial.peak>.1 and trial.peak_cmd<=2.500001 and trial.peak<=2.515 and (not case['moving'] or (box_travel>=3.4 and box_speed is not None and abs(box_speed-.5)<.05))
+        report=dict(passed=bool(passed),error=error,case=case['name'],distance_to_goal=final_error,stop_seconds=stopped_seconds,odom_peak=trial.peak,cmd_peak=trial.peak_cmd,contacts=trial.contacts,gap=trial.gap,cloud_frames=trial.count,obstacle_returns=trial.returns,plans=trial.plan_count,box_travel=box_travel,box_speed=box_speed)
+        (out/'box-odom.json').write_text(json.dumps(trial.box_history))
+        (out/'edge-requests.json').write_text(json.dumps(trial.edge_requests))
+        (out/'commands.json').write_text(json.dumps(trial.commands))
+        (out/'result.json').write_text(json.dumps(report,indent=2));(out/'trajectory.json').write_text(json.dumps(trial.samples));print(report,flush=True)
+        trial.destroy_node();rclpy.shutdown()
+    sys.exit(0 if passed else 1)

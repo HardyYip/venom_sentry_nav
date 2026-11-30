@@ -1,0 +1,28 @@
+{
+  "pin": "d111b635d326775c6c19aa12500a0bbd6a27a588",
+  "tree_id": "rmul_2025",
+  "only_xml_edit": [
+    "goal=\"4.65;-3.5;0\"",
+    "goal=\"4.8;-3.0;0\""
+  ],
+  "upstream": {
+    "sha256": "68e216c145949538444bd8b9f9e97cc1b79b1536ddbc52a37eb00252e20c34f9",
+    "outputs": [
+      "wait",
+      "4.65;-3.5;0",
+      "0;0;0",
+      "wait",
+      "wait"
+    ]
+  },
+  "candidate": {
+    "sha256": "445227a820930f7d4264348c4a3bc7c5988a357240738ad274b8a4e9161a6e3d",
+    "outputs": [
+      "wait",
+      "4.8;-3.0;0",
+      "0;0;0",
+      "wait",
+      "wait"
+    ]
+  }
+}
