@@ -25,3 +25,5 @@
 ## 候选决策入口
 
 在本目录运行 `./run_nav.bash` 可由默认 RMUL 树选中央区并完成一场 CAD 仿真。首次运行需设置 BTCPP_PREFIX 或预先执行 pb/build.sh。可将 central-capture、referee-loss、match-finished、rfid-missing 等用例名传给入口。其他导航候选的同名入口加载本包的同一份树和决策程序，同时挂载该分支已验收的 Nav2 参数、双雷达配置和导航节点。贴边分支在树派发目标后才按实际路程设置贴边限速。每轮输出目录内可核对 candidate-profile.json、navigation.json 和 trace.jsonl。
+
+共用包的维护分支为 `sim/pb-default-zones-candidate-20261130`。发布时将这个目录的同一 Git 树对象同步到各候选分支，使每个分支都可以按自己的提交复现。分支间的验收摘要见 [五条候选决策复验](profile-qualification.json)。
