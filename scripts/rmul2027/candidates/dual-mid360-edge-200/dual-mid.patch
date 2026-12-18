@@ -1,0 +1,390 @@
+--- a/cad_mid_odin_profile.py
++++ b/cad_mid_odin_profile.py
+@@ -1,4 +1,4 @@
+-"""Opt-in MID + Odin1 simulation candidate; no physical calibration claim."""
++"""C072 dual MID mounts with 3eb64d3 navigation."""
+ import argparse, hashlib, json, math, os, copy
+ from pathlib import Path
+ import xml.etree.ElementTree as ET
+@@ -26,70 +26,7 @@
+     body_manifest,body=load_manifest(body_manifest)
+     desc=Path(d['prefix'])/'share/pb2025_robot_description'
+     sim=Path(d['prefix'])/'share/rmu_gazebo_simulator'
+-    template=desc/'resource/xmacro/simulation_robot.sdf.xmacro'
+-    root=ET.fromstring(template.read_text())
+-    block=root.find(".//xmacro_block[@name='aux_livox']")
+-    old=d['mounts']['auxiliary']
+-    # Candidate optical origin at the old CAD cover centre; NOT real calibration.
+-    xyz=list(old['cover_center_base_m']); xyz[2]-=.2136
+-    yaw=math.atan2(old['rotation_base_sensor'][1][2],old['rotation_base_sensor'][0][2])
+-    pitch=math.radians(10)
+-    block.set('name','odin1');block.set('prefix','odin_')
+-    block.set('pose',' '.join(str(v) for v in xyz+[0,pitch,yaw]))
+-    block.set('update_rate','10');block.set('samples','240')
+-    inc=next(x for x in root.findall('xmacro_include') if 'aux_mid360' in x.get('uri',''))
+-    inc.set('uri','model://odin1/model.sdf.xmacro')
+-    replace_file(template,ET.tostring(root,encoding='unicode'))
+-    native=ET.parse(desc/'resource/models/aux_mid360/model.sdf.xmacro').getroot()
+-    b=native.find(".//xmacro_define_block[@name='aux_livox']")
+-    b.set('name','odin1')
+-    link=b.find('link');link.set('name','odin_link')
+-    joint=b.find('joint');joint.set('name','odin_mount_joint');joint.find('child').text='odin_link'
+-    link.find('pose').set('relative_to','odin_mount_joint')
+-    for element in list(link):
+-        if element.tag in ['visual','collision','sensor']:link.remove(element)
+-    # Body dimensions from vendor, front optical plane x=0, no detailed CAD claim.
+-    for kind in ['visual','collision']:
+-        e=ET.SubElement(link,kind,name='odin1_body_'+kind)
+-        ET.SubElement(e,'pose').text='-0.0215 0 0 0 0 0'
+-        ET.SubElement(ET.SubElement(ET.SubElement(e,'geometry'),'box'),'size').text='0.043 0.100 0.062'
+-        if kind=='visual':
+-            mat=ET.SubElement(e,'material')
+-            ET.SubElement(mat,'ambient').text='0.08 0.10 0.13 1'
+-            ET.SubElement(mat,'diffuse').text='0.12 0.15 0.18 1'
+-    window=ET.SubElement(link,'visual',name='odin1_optical_window')
+-    ET.SubElement(window,'pose').text='0.0005 0 0 0 0 0'
+-    ET.SubElement(ET.SubElement(ET.SubElement(window,'geometry'),'box'),'size').text='0.001 0.085 0.045'
+-    mat=ET.SubElement(window,'material')
+-    ET.SubElement(mat,'ambient').text='0.05 0.4 0.65 1'
+-    ET.SubElement(mat,'diffuse').text='0.05 0.4 0.65 1'
+-    sensor=ET.SubElement(link,'sensor',name='odin_lidar',type='gpu_lidar')
+-    for tag,value in [('ignition_frame_id','odin_scan'),('pose','0 0 0 0 0 0'),('always_on','true'),('visualize','false'),('update_rate','10')]:
+-        ET.SubElement(sensor,tag).text=value
+-    ray=ET.SubElement(sensor,'ray');scan=ET.SubElement(ray,'scan')
+-    for axis,samples,half in [('horizontal',240,math.pi/3),('vertical',180,math.pi/4)]:
+-        a=ET.SubElement(scan,axis)
+-        for key,value in [('samples',samples),('resolution',1),('min_angle',-half),('max_angle',half)]:
+-            ET.SubElement(a,key).text=str(value)
+-    rg=ET.SubElement(ray,'range')
+-    for key,value in [('min',.2),('max',30.),('resolution',.01)]:ET.SubElement(rg,key).text=str(value)
+-    noise=ET.SubElement(sensor,'noise')
+-    for key,value in [('type','gaussian'),('mean','0'),('stddev','0.03')]:ET.SubElement(noise,key).text=value
+-    # The block is instantiated by the main robot, no standalone MID test model.
+-    for element in list(native):
+-        if element is not b:native.remove(element)
+-    odir=desc/'resource/models/odin1';odir.mkdir()
+-    omodel=odir/'model.sdf.xmacro';omodel.write_text(ET.tostring(native,encoding='unicode'))
+-    bridge=sim/'config/ros_gz_bridge.yaml';values=yaml.safe_load(bridge.read_text())
+-    aux=next(v for v in values if 'auxiliary/livox/lidar' in v['ros_topic_name'])
+-    aux.update(ros_topic_name='/<robot_name>/odin/points',
+-        gz_topic_name='/world/default/model/<robot_name>/link/odin_link/sensor/odin_lidar/scan/points')
+-    replace_file(bridge,yaml.safe_dump(values,sort_keys=False))
+-    frames=[d['scan_frames'][0],dict(mount='odin_link',frame='odin_scan',xyz=[0.,0.,0.])]
+     launch=sim/'launch/spawn_robots.launch.py';text=launch.read_text()
+-    old_call='add_scan_frames(robot_urdf_xml, '+repr(d['scan_frames'])+')'
+-    assert text.count(old_call)==1
+-    text=text.replace(old_call,'add_scan_frames(robot_urdf_xml, '+repr(frames)+')')
+     for name in ['cad_robot_body.py','cad_mid_odin_body.py']:
+         replace_file(sim/'launch'/name,(HERE/name).read_text())
+     text=text.replace('from cad_scan_frames import add_scan_frames','from cad_scan_frames import add_scan_frames\nfrom cad_mid_odin_body import apply_body, restore_file_meshes')
+@@ -102,16 +39,8 @@
+     compile(text,str(launch),'exec');replace_file(launch,text)
+     params=output/'nav2-dual-mid.yaml';cfg=yaml.safe_load(params.read_text())
+     converter=cfg.pop('aux_mid_obstacle_cloud')
+-    converter['ros__parameters']['source_frame']='odin_scan'
+-    cparams=output/'odin-obstacle-cloud.yaml'
+-    cparams.write_text(yaml.safe_dump({'/red_standard_robot1/odin_obstacle_cloud':converter}))
+-    for which in ['local','global']:
+-        layer=cfg[which+'_costmap'][which+'_costmap']['ros__parameters']
+-        obstacle=layer.pop('aux_mid_obstacle_layer')
+-        src=obstacle.pop('aux_mid_cloud');src.update(topic='<robot_namespace>/odin/obstacles',sensor_frame='odin_scan')
+-        obstacle['observation_sources']='odin_cloud';obstacle['odin_cloud']=src
+-        layer['odin_obstacle_layer']=obstacle
+-        layer['plugins']=['odin_obstacle_layer' if x=='aux_mid_obstacle_layer' else x for x in layer['plugins']]
++    cparams=output/'aux-mid-obstacle-cloud.yaml'
++    cparams.write_text(yaml.safe_dump({'/red_standard_robot1/aux_mid_obstacle_cloud':converter}))
+     geometric_guard=os.environ.get('RMUL_MID_GEOMETRIC_GUARD')=='1'
+     if geometric_guard:
+         if os.environ.get('RMUL_MID_ODIN_VIEW')!='1':raise ValueError('MID geometry requires original view safety gate')
+@@ -123,12 +52,12 @@
+         gparams.write_text(yaml.safe_dump({'/red_standard_robot1/mid_geometric_obstacle_cloud':{'ros__parameters':geo}}))
+         for which in ['local','global']:
+             layers=cfg[which+'_costmap'][which+'_costmap']['ros__parameters']
+-            extra=copy.deepcopy(layers['odin_obstacle_layer'])
+-            geo_input=extra.pop('odin_cloud');geo_input.update(topic='<robot_namespace>/mid/geometric_obstacles',sensor_frame='front_mid360_scan')
++            extra=copy.deepcopy(layers['aux_mid_obstacle_layer'])
++            geo_input=extra.pop('aux_mid_cloud');geo_input.update(topic='<robot_namespace>/mid/geometric_obstacles',sensor_frame='front_mid360_scan')
+             extra['observation_sources']='mid_geometric_cloud';extra['mid_geometric_cloud']=geo_input
+             layers['mid_geometric_obstacle_layer']=extra
+             layers['plugins'].insert(layers['plugins'].index('inflation_layer'),'mid_geometric_obstacle_layer')
+-        d['mid_geometric_obstacle_branch']={'source':'same raw MID as localization, separate source-stamped obstacle output','self_mask_radius_m':self_radius,'existing_mid_localization_and_terrain_unchanged':True,'existing_odin_unchanged':True,'view_requires_matching_fresh_output':True,'physical_qualification':'NOT_RUN'}
++        d['mid_geometric_obstacle_branch']={'source':'same raw MID as localization, separate source-stamped obstacle output','self_mask_radius_m':self_radius,'existing_mid_localization_and_terrain_unchanged':True,'aux_mid_enabled':True,'view_requires_matching_fresh_output':True,'physical_qualification':'NOT_RUN'}
+         d['files'][str(gparams)]=''
+         d['files'][str(HERE/'mid_geometric_obstacle_cloud.py')]=''
+         d['files'][str(HERE/'source_time_obstacle_queue.py')]=''
+@@ -188,7 +117,7 @@
+         d['files'][str(components)]=''
+     nav=bringup/'launch/rm_navigation_simulation_launch.py';text=nav.read_text()
+     text=text.replace('from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription','from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, ExecuteProcess')
+-    command=['python3',str(HERE/'aux_mid_obstacle_cloud.py'),'--ros-args','-r','__node:=odin_obstacle_cloud','-r','__ns:=/red_standard_robot1','-r','/tf:=tf','-r','/tf_static:=tf_static','-r','auxiliary/livox/lidar:=odin/points','-r','auxiliary/obstacles:=odin/obstacles','--params-file',str(cparams),'-p','use_sim_time:=true']
++    command=['python3',str(HERE/'aux_mid_obstacle_cloud.py'),'--ros-args','-r','__node:=aux_mid_obstacle_cloud','-r','__ns:=/red_standard_robot1','-r','/tf:=tf','-r','/tf_static:=tf_static','--params-file',str(cparams),'-p','use_sim_time:=true']
+     if os.environ.get('RMUL_ODIN_BOUNDED_SOURCE_TF')=='1':
+         d['files'][str(HERE/'aux_mid_obstacle_cloud.py')]=''
+         d['files'][str(HERE/'source_time_obstacle_queue.py')]=''
+@@ -233,17 +162,10 @@
+             for helper in ['mid_odin_view_runtime.py','mid_odin_view_policy.py','mid_odin_view_geometry.py','mid_odin_view_coverage.py','mid_odin_view_path.py','mid_odin_view_gaze.py']:
+                 d['files'][str(HERE/helper)]=''
+     compile(text,str(nav),'exec');replace_file(nav,text)
+-    d.update(profile='cad-mid-odin',active_lidar_count=2,scan_frames=frames,physical_scan_pose_unchanged=False,primary_scan_pose_unchanged=True,native_scan_origin_m={'mid':[0.,0.,.03],'odin':[0.,0.,0.]},
+-      mounts={'mid':d['mounts']['primary'],'odin':dict(parent='gimbal_yaw',parent_xyz_m=xyz,rpy_rad=[0,pitch,yaw])},
+-      odin=dict(assumed_model='Odin1',hardware_model_confirmed=False,origin='candidate old cover centre, not measured optical calibration',
+-        horizontal_degrees=120,vertical_degrees=90,samples=[240,180],hz=10,range_m=[.2,30],
+-        simulation='uniform angular GPU rays; not vendor temporal/perspective pattern; no material-dependent range model',
+-        body='dimensioned box and window proxy, not manufacturer CAD',onboard_slam_simulated=False,imu_source_for_navigation='original MID only'),
+-      cad_body_manifest=str(body_manifest),coarse_robot_unchanged=False,
+-      wheel_and_suspension_dynamics_reconstructed=False,small_yaw_mechanism_reconstructed=False,
+-      auxiliary_health_interlock_implemented=costmap_navigation)
+-    d['files'].pop(str(desc/'resource/models/aux_mid360/model.sdf.xmacro'),None)
+-    extra=[omodel,nav,cparams,body_manifest,HERE/'cad_mid_odin_profile.py',HERE/'cad_mid_odin_body.py',HERE/'cad_robot_body.py',sim/'launch/cad_mid_odin_body.py',sim/'launch/cad_robot_body.py']
++    d.update(profile='cad-dual-mid360', navigation_baseline='3eb64d3', active_lidar_count=2,
++             primary_scan_pose_unchanged=True, cad_body_manifest=str(body_manifest),
++             coarse_robot_unchanged=False, auxiliary_health_interlock_implemented=costmap_navigation)
++    extra=[nav,cparams,body_manifest,HERE/'cad_mid_odin_profile.py',HERE/'cad_mid_odin_body.py',HERE/'cad_robot_body.py',sim/'launch/cad_mid_odin_body.py',sim/'launch/cad_robot_body.py']
+     for f in extra:d['files'][str(f)]=''
+     for name in d['files']:d['files'][name]=hashlib.sha256(Path(name).read_bytes()).hexdigest()
+     (output/'profile.json').write_text(json.dumps(d,ensure_ascii=False,indent=2))
+--- a/cad_mid_odin_body.py
++++ b/cad_mid_odin_body.py
+@@ -8,16 +8,16 @@
+ def apply_body(sdf, manifest_path):
+     root = ET.fromstring(sdf)
+     model = root.find('model')
+-    odin = model.find("link[@name='odin_link']")
+-    if odin is None or model.find("link[@name='aux_mid360']") is not None:
+-        raise ValueError('expected one MID and one Odin link')
++    auxiliary = model.find("link[@name='aux_mid360']")
++    if auxiliary is None or model.find("link[@name='odin_link']") is not None:
++        raise ValueError('expected C072 dual MID links')
+     if len(model.findall(".//sensor[@type='gpu_lidar']")) != 2:
+         raise ValueError('expected exactly two lidar sensors')
+     protected = {tag: [ET.tostring(x) for x in model.findall('.//'+tag)]
+                  for tag in ['sensor','joint','inertial']}
+-    model.remove(odin)
++    model.remove(auxiliary)
+     result = ET.fromstring(apply_single_body(ET.tostring(root,encoding='unicode'), manifest_path))
+-    result.find('model').append(odin)
++    result.find('model').append(auxiliary)
+     # Order changes after link reinsertion, identities and payloads must not.
+     for tag, values in protected.items():
+         if sorted(values) != sorted(ET.tostring(x) for x in result.find('model').findall('.//'+tag)):
+--- a/mid_odin_view_runtime.py
++++ b/mid_odin_view_runtime.py
+@@ -16,7 +16,7 @@
+ from action_msgs.msg import GoalStatusArray
+ from std_msgs.msg import String
+ from mid_odin_view_policy import ViewPolicy,StableHeading,wrap
+-from mid_odin_view_geometry import ground_probes_visible as odin_probes_visible,mid_probes_visible
++from mid_odin_view_geometry import mid_probes_visible
+ from mid_odin_view_coverage import MeasuredCoverage,MidMeasuredCoverage
+ from mid_odin_view_path import path_heading
+ from mid_odin_view_gaze import common_yaw_solution
+@@ -31,7 +31,7 @@
+ class Observer(Node):
+     def __init__(self):
+         super().__init__('mid_odin_view',parameter_overrides=[Parameter('use_sim_time',value=True)])
+-        self.tf=Buffer();self.listener=TransformListener(self.tf,self);self.policy=ViewPolicy();self.active=False;self.active_id=None;self.intent=None;self.command=None;self.gimbal=None;self.goal_count=0;self.last_state=None;self.target_command=None;self.last_tick=time.monotonic();self.last_rotation=None;self.last_rotation_wall=None;self.external_stop=False;self.recovery_stop=False;self.last_ros=-1.;self.last_ros_progress=time.monotonic();self.pending=collections.deque(maxlen=20);self.cloud_errors=collections.Counter();self.coverage=MeasuredCoverage();self.mid_coverage=MidMeasuredCoverage();self.selected_sensor="odin";self.primary_imu=None;self.holding_yaw=None;self.holding_target=None;self.last_diagnostic=0.;self.steering=StableHeading();self.direction_wait_started=None;self.planned_path=None;self.request_steering=StableHeading();self.last_nonzero_request=None;self.look_history=[];self.gaze_tag=None;self.gaze_axis_target=None;self.paired_gaze=False
++        self.tf=Buffer();self.listener=TransformListener(self.tf,self);self.policy=ViewPolicy();self.active=False;self.active_id=None;self.intent=None;self.command=None;self.gimbal=None;self.goal_count=0;self.last_state=None;self.target_command=None;self.last_tick=time.monotonic();self.last_rotation=None;self.last_rotation_wall=None;self.external_stop=False;self.recovery_stop=False;self.last_ros=-1.;self.last_ros_progress=time.monotonic();self.pending=collections.deque(maxlen=20);self.cloud_errors=collections.Counter();self.coverage=MeasuredCoverage();self.mid_coverage=MidMeasuredCoverage();self.selected_sensor="aux_mid";self.primary_imu=None;self.holding_yaw=None;self.holding_target=None;self.last_diagnostic=0.;self.steering=StableHeading();self.direction_wait_started=None;self.planned_path=None;self.request_steering=StableHeading();self.last_nonzero_request=None;self.look_history=[];self.gaze_tag=None;self.gaze_axis_target=None;self.paired_gaze=False
+         self.aim_correction = 0.
+         self.aim_still_since = None
+         self.geometry_guard_required=self.declare_parameter('mid_geometric_guard',False).value
+@@ -44,7 +44,7 @@
+         self.path_sub=self.create_subscription(NavPath,'plan',self.plan,2)
+         self.imu_sub=self.create_subscription(Imu,'livox/imu',self.imu,sensor)
+         self.subs=[self.create_subscription(Twist,'cmd_vel_nav2_result',self.cmd,10),self.create_subscription(PoseStamped,'mid_odin_view/intent',self.request,10),self.create_subscription(Gimbal,'robot_base/gimbal_state',self.state,10),self.create_subscription(GoalStatusArray,'navigate_to_pose/_action/status',self.goals,QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE,durability=DurabilityPolicy.TRANSIENT_LOCAL))]
+-        for kind,topic in [('raw','odin/points'),('converted','odin/obstacles'),('mid_raw','livox/lidar'),('mid_converted','terrain_map')]:self.subs.append(self.create_subscription(PointCloud2,topic,lambda m,k=kind:self.cloud(k,m),sensor))
++        for kind,topic in [('raw','auxiliary/livox/lidar'),('converted','auxiliary/obstacles'),('mid_raw','livox/lidar'),('mid_converted','terrain_map')]:self.subs.append(self.create_subscription(PointCloud2,topic,lambda m,k=kind:self.cloud(k,m),sensor))
+         if self.geometry_guard_required:self.geometry_sub=self.create_subscription(PointCloud2,'mid/geometric_obstacles',self.geometry_cloud,sensor)
+         self.timer=self.create_timer(.05,self.tick,clock=Clock(clock_type=ClockType.STEADY_TIME));self.stop.publish(Bool(data=True))
+     def emergency(self,m):
+@@ -146,7 +146,7 @@
+                 self.policy.state='failed';raise ValueError('competing gimbal intent owner; observation locked')
+             if self.external_stop or self.recovery_stop:raise ValueError('emergency/recovery stop inhibits gimbal observation')
+             if ros<=0 or wall-self.last_ros_progress>.3:raise ValueError('source clock stalled; observation held')
+-            r,origin,s=self.transform('odom','odin_scan');_,robot,bs=self.transform('odom','base_footprint');healthy=(-.1<=ros-s<=.3 and -.1<=ros-bs<=.3 and self.gimbal is not None and wall-self.gimbal[0]<.4 and self.primary_imu is not None and wall-self.primary_imu[0]<=.25 and -.1<=ros-self.primary_imu[1]<=.25 and self.goal_count<=1)
++            r,origin,s=self.transform('odom','aux_mid360_scan');_,robot,bs=self.transform('odom','base_footprint');healthy=(-.1<=ros-s<=.3 and -.1<=ros-bs<=.3 and self.gimbal is not None and wall-self.gimbal[0]<.4 and self.primary_imu is not None and wall-self.primary_imu[0]<=.25 and -.1<=ros-self.primary_imu[1]<=.25 and self.goal_count<=1)
+             if not healthy:raise ValueError('stale TF/gimbal state or multiple goals')
+             if self.geometry_guard_required and not self.geometry_health.healthy(ros,wall):raise ValueError('MID geometric output missing, stale or source-unmatched')
+             desired=self.heading(wall,robot);look,look_source=self.look_heading(wall,robot,desired)
+@@ -174,7 +174,7 @@
+             # Hold an acquisition heading while the chassis is inhibited; an
+             # unexecuted controller request may oscillate during that stop.
+             acquiring=self.policy.target is not None and self.policy.state in ['aiming','observing']
+-            sensors={'odin':(r,origin,s,odin_probes_visible,self.coverage)}
++            sensors={'aux_mid':(r,origin,s,mid_probes_visible,self.coverage)}
+             try:
+                 mr,mo,ms=self.transform('odom','front_mid360_scan')
+                 if -.1<=ros-ms<=.3:sensors['mid']=(mr,mo,ms,mid_probes_visible,self.mid_coverage)
+@@ -193,7 +193,7 @@
+             if not already_measured and not acquiring and self.policy.state!='failed' and look is not None:
+                 visible_sensors=[key for key,(sr,so,ss,geometry,cache) in sensors.items() if geometry(sr,so,robot,look)[0]]
+                 def turn_distance(key):
+-                    sr=sensors[key][0];axis=sr[:,0] if key=='odin' else sr[:,2]
++                    sr=sensors[key][0];axis=sr[:,2]
+                     return abs(wrap(look-math.atan2(axis[1],axis[0])))
+                 candidate=self.selected_sensor if self.selected_sensor in visible_sensors else min(visible_sensors or list(sensors),key=turn_distance)
+                 if candidate!=self.selected_sensor:
+@@ -208,7 +208,7 @@
+                 if same_view and self.policy.target is not None and self.policy.state!='failed':
+                     self.policy.target=look;self.policy.raw=[];self.policy.converted=[]
+                 elif direction_stable:self.policy.heading(look,wall,force=self.policy.state=='ready')
+-            axis=r[:,0] if self.selected_sensor=="odin" else r[:,2];axis_yaw=math.atan2(axis[1],axis[0])
++            axis=r[:,2];axis_yaw=math.atan2(axis[1],axis[0])
+             tag=(self.selected_sensor,self.policy.target,self.policy.started)
+             if self.policy.target is not None and self.policy.state=='aiming' and tag!=self.gaze_tag:
+                 self.gaze_tag=tag;self.gaze_axis_target=self.policy.target;self.paired_gaze=False
+@@ -228,7 +228,7 @@
+                                 delta,primary=solution
+                                 self.selected_sensor=keys[primary]
+                                 r,origin,s,probes_visible,coverage=sensors[self.selected_sensor]
+-                                axis=r[:,0] if self.selected_sensor=="odin" else r[:,2];axis_yaw=math.atan2(axis[1],axis[0])
++                                axis=r[:,2];axis_yaw=math.atan2(axis[1],axis[0])
+                                 self.gaze_tag=(self.selected_sensor,self.policy.target,self.policy.started)
+                                 self.gaze_axis_target=wrap(axis_yaw+delta);self.paired_gaze=True
+                                 self.policy.raw=[];self.policy.converted=[];self.holding_yaw=None;self.holding_target=None
+--- a/mid_odin_costmap_gate.py
++++ b/mid_odin_costmap_gate.py
+@@ -46,7 +46,7 @@
+         self.tf = Buffer(node=self)
+         self.listener = TransformListener(self.tf, self)
+         self.mid = SourcePairHealth()
+-        self.odin = SourcePairHealth()
++        self.aux_mid = SourcePairHealth()
+         source_header = os.environ.get('RMUL_MID_GEOMETRY_SOURCE_HEADER') == '1'
+         self.primary_imu = None
+         self.last_ros = 0.
+@@ -72,7 +72,7 @@
+             self.create_subscription(String, 'mid_odin_initial_view/status', self.initial_observation, 10)
+         for sensor, frame, raw, converted in (
+                 ('mid', 'front_mid360_scan', 'livox/lidar', 'mid/geometric_obstacles'),
+-                ('odin', 'odin_scan', 'odin/points', 'odin/obstacles')):
++                ('aux_mid', 'aux_mid360_scan', 'auxiliary/livox/lidar', 'auxiliary/obstacles')):
+             for kind, topic in (('raw', raw), ('converted', converted)):
+                 if source_header and sensor == 'mid' and kind == 'raw':
+                     continue
+@@ -151,12 +151,12 @@
+         if (self.primary_imu is None or not -.1 <= ros - self.primary_imu[0] <= .25
+                 or not 0 <= wall - self.primary_imu[1] <= .25):
+             return 'primary_imu_stale'
+-        if not self.tf_fresh('base_footprint', ros) or not self.tf_fresh('odin_scan', ros):
++        if not self.tf_fresh('base_footprint', ros) or not self.tf_fresh('aux_mid360_scan', ros):
+             return 'obstacle_transforms_stale'
+         if not self.mid.healthy(ros, wall):
+             return 'mid_obstacle_source_unmatched'
+-        if not self.odin.healthy(ros, wall, max_wall_age=.3):
+-            return 'odin_obstacle_source_unmatched'
++        if not self.aux_mid.healthy(ros, wall, max_wall_age=.3):
++            return 'aux_mid_obstacle_source_unmatched'
+         if self.require_initial_view and self.observed_goal != self.active_goal:
+             if (self.view_sample is None or not -.1 <= ros - self.view_sample[0] <= .25
+                     or not 0 <= wall - self.view_sample[1] <= .25):
+@@ -168,7 +168,7 @@
+         ros = self.get_clock().now().nanoseconds * 1e-9
+         if ros < self.last_ros:
+             self.mid = SourcePairHealth()
+-            self.odin = SourcePairHealth()
++            self.aux_mid = SourcePairHealth()
+             self.primary_imu = None
+             self.clock_advanced = None
+             self.observed_goal = self.view_sample = None
+--- a/aux_mid_obstacle_cloud.py
++++ b/aux_mid_obstacle_cloud.py
+@@ -101,7 +101,7 @@
+             self.limits = {k: self.declare_parameter(k, v).value for k, v in
+                            dict(min_height=.06, max_height=2., min_range=.2, max_range=5., bins=400).items()}
+             self.limits['footprint'] = json.loads(self.declare_parameter('footprint', json.dumps(FOOTPRINT)).value)
+-            if self.expected_frame == 'odin_scan' and os.environ.get('RMUL_ODIN_PLANAR_RETURNS') == '1':
++            if self.expected_frame == 'aux_mid360_scan' and os.environ.get('RMUL_ODIN_PLANAR_RETURNS') == '1':
+                 self.limits['voxel_size'] = .025
+             filter_points([], np.eye(3), np.zeros(3), **self.limits)
+             self.buffer = Buffer(cache_time=Duration(seconds=10), node=self)
+@@ -109,7 +109,7 @@
+             self.pub = self.create_publisher(PointCloud2, 'auxiliary/obstacles', qos_profile_sensor_data)
+             self.counts = Counter(received=0, published=0, dropped=0, input_points=0, output_points=0)
+             callback = self.convert
+-            if self.expected_frame == 'odin_scan' and os.environ.get('RMUL_ODIN_BOUNDED_SOURCE_TF') == '1':
++            if self.expected_frame == 'aux_mid360_scan' and os.environ.get('RMUL_ODIN_BOUNDED_SOURCE_TF') == '1':
+                 self.queue = SourceTimeObstacleQueue(self.expected_frame, self.target_frame,
+                                                      self.get_clock(), self.buffer,
+                                                      self.publish_obstacles, self.drop, self.counts)
+--- a/run_mid_odin_fixed_acceptance.py
++++ b/run_mid_odin_fixed_acceptance.py
+@@ -138,7 +138,7 @@
+    self.test_permit_timer=self.create_timer(.05,lambda:self.test_decision_permit.publish(Bool(data=self.fault is not None)))
+ 
+   self.subs=[self.create_subscription(LaserScan,'rplidar_a2/scan',lambda m:self.pending_lasers.append((time.monotonic(),m)),sensor)]
+-  for name in ['livox/lidar','velodyne_points','cloud_registered','registered_scan','terrain_map','terrain_map_ext','rplidar_obstacles','odin/points','odin/obstacles']:
++  for name in ['livox/lidar','velodyne_points','cloud_registered','registered_scan','terrain_map','terrain_map_ext','rplidar_obstacles','auxiliary/livox/lidar','auxiliary/obstacles']:
+    self.subs.append(self.create_subscription(PointCloud2,name,lambda m,k=name:self.cloud(k,m),sensor))
+   self.subs += [self.create_subscription(Odometry,'chassis_odometry_gt',self.pose,sensor),self.create_subscription(Twist,'cmd_vel',self.command,10),self.create_subscription(Twist,'cmd_vel_controller',lambda m:self.record_command('cmd_vel_controller',m),10),self.create_subscription(NavPath,'plan',self.plan,10),self.create_subscription(NavPath,'local_plan',lambda m:self.path_record('local_plan',m),10)]
+   for name in ['global_costmap','local_costmap']:
+@@ -415,7 +415,7 @@
+   if health.get('contacts',0):raise RuntimeError('Unexpected setup contact')
+   probe.phase='fixed_observation';meta['observation_begin_sim']=probe.now();pump(5.);meta['observation_end_sim']=probe.now()
+   geometry={}
+-  for frame in ['base_footprint','gimbal_yaw','front_mid360_scan','odin_scan']:
++  for frame in ['base_footprint','gimbal_yaw','front_mid360_scan','aux_mid360_scan']:
+    try:
+     t=probe.tf.lookup_transform('map',frame,Time());rot,origin=matrix(t.transform)
+     local=(np.array([[x,y,z] for x,y in BOXES for z in [.05,.125,.25]])-origin)@rot
+@@ -423,8 +423,8 @@
+    except Exception as e:geometry[frame]={'error':repr(e)}
+   meta['sensor_geometry_before_goal']=geometry;write(record/'sensor-geometry.json',geometry)
+   if options.low_box_clearance_check:
+-   pairs=[(probe.latest.get('odin/points'),probe.latest.get('odin/obstacles'),'odin'),(probe.latest.get('livox/lidar'),probe.latest.get('terrain_map'),'mid')]
+-   valid=[(raw,converted,label) for raw,converted,label in pairs if raw and converted and raw['roi'][0]['obstacle_height_points']>=3 and converted['roi'][0]['obstacle_height_points']>=1 and (label=='odin' or converted['roi'][0].get('intensity_ge_0_1',0)>0)]
++   pairs=[(probe.latest.get('auxiliary/livox/lidar'),probe.latest.get('auxiliary/obstacles'),'aux_mid'),(probe.latest.get('livox/lidar'),probe.latest.get('terrain_map'),'mid')]
++   valid=[(raw,converted,label) for raw,converted,label in pairs if raw and converted and raw['roi'][0]['obstacle_height_points']>=3 and converted['roi'][0]['obstacle_height_points']>=1 and (label=='aux_mid' or converted['roi'][0].get('intensity_ge_0_1',0)>0)]
+    maps={k:probe.grid_roi(k) for k in ['local_costmap','global_costmap']}
+    meta['low_box_sensor_evidence']=[dict(sensor=label,raw=(raw or {}).get('roi'),converted=(converted or {}).get('roi')) for raw,converted,label in pairs]
+    if not valid:raise RuntimeError('25cm box absent from both paired raw/obstacle sensor paths')
+--- a/run_mid_odin_moving_acceptance.py
++++ b/run_mid_odin_moving_acceptance.py
+@@ -124,7 +124,7 @@
+    self.test_permit_timer=self.create_timer(.05,lambda:self.test_decision_permit.publish(Bool(data=self.fault is not None)))
+ 
+   self.subs=[self.create_subscription(LaserScan,'rplidar_a2/scan',lambda m:self.pending_lasers.append((time.monotonic(),m)),sensor)]
+-  for name in ['livox/lidar','velodyne_points','cloud_registered','registered_scan','terrain_map','terrain_map_ext','rplidar_obstacles','odin/points','odin/obstacles']:
++  for name in ['livox/lidar','velodyne_points','cloud_registered','registered_scan','terrain_map','terrain_map_ext','rplidar_obstacles','auxiliary/livox/lidar','auxiliary/obstacles']:
+    self.subs.append(self.create_subscription(PointCloud2,name,lambda m,k=name:self.cloud(k,m),sensor))
+   self.subs += [self.create_subscription(Odometry,'chassis_odometry_gt',self.pose,sensor),self.create_subscription(Twist,'cmd_vel',self.command,10),self.create_subscription(Twist,'cmd_vel_controller',lambda m:self.record_command('cmd_vel_controller',m),10),self.create_subscription(NavPath,'plan',self.plan,10),self.create_subscription(NavPath,'local_plan',lambda m:self.path_record('local_plan',m),10)]
+   for name in ['global_costmap','local_costmap']:
+--- a/tests/mid_odin_live_topology.py
++++ b/tests/mid_odin_live_topology.py
+@@ -11,7 +11,7 @@
+ n=rclpy.create_node('mid_odin_topology_probe',namespace='/red_standard_robot1')
+ n.set_parameters([Parameter('use_sim_time',value=True)])
+ buf=Buffer(node=n);listener=TransformListener(buf,n)
+-data={k:[] for k in ['mid','odin','obstacles','imu']}
++data={k:[] for k in ['mid','aux_mid','obstacles','imu']}
+ pending=[]
+ def cb(key,msg):
+  t=msg.header.stamp.sec+msg.header.stamp.nanosec*1e-9
+@@ -42,23 +42,23 @@
+   entry['xyz']=[getattr(tf.transform.translation,c) for c in ['x','y','z']]
+  pending[:]=remaining
+ subs=[]
+-for key,topic,typ in [('mid','livox/lidar',PointCloud2),('odin','odin/points',PointCloud2),('obstacles','odin/obstacles',PointCloud2),('imu','livox/imu',Imu)]:
++for key,topic,typ in [('mid','livox/lidar',PointCloud2),('aux_mid','auxiliary/livox/lidar',PointCloud2),('obstacles','auxiliary/obstacles',PointCloud2),('imu','livox/imu',Imu)]:
+  subs.append(n.create_subscription(typ,topic,lambda m,k=key:cb(k,m),qos_profile_sensor_data))
+ end=time.monotonic()+35
+ while time.monotonic()<end:
+  rclpy.spin_once(n,timeout_sec=.02)
+  poll_transforms()
+- if all(len(v)>=8 for v in data.values()) and all(sum(x.get('tf_ok',False) for x in data[k])>=3 for k in ['mid','odin','obstacles']):break
++ if all(len(v)>=8 for v in data.values()) and all(sum(x.get('tf_ok',False) for x in data[k])>=3 for k in ['mid','aux_mid','obstacles']):break
+ checks={}
+ for k in data:
+  checks[k+'_arrives']=len(data[k])>=3
+  checks[k+'_fresh_source_time']=len({x['stamp'] for x in data[k] if x['stamp']>0})>=3
+-for k,frame in [('mid','front_mid360_scan'),('odin','odin_scan'),('obstacles','odin_scan')]:
++for k,frame in [('mid','front_mid360_scan'),('aux_mid','aux_mid360_scan'),('obstacles','aux_mid360_scan')]:
+  checks[k+'_frame']=bool(data[k]) and all(x['frame']==frame for x in data[k])
+  checks[k+'_source_stamp_tf']=sum(x.get('tf_ok',False) for x in data[k])>=3
+  checks[k+'_nonempty']=any((x.get('width') or 0)>0 for x in data[k])
+-checks['no_old_aux_raw_publisher']=n.count_publishers('auxiliary/livox/lidar')==0
+-checks['two_current_raw_publishers']=n.count_publishers('livox/lidar')==1 and n.count_publishers('odin/points')==1
++checks['no_odin_raw_publisher']=n.count_publishers('odin/points')==0
++checks['two_current_raw_publishers']=n.count_publishers('livox/lidar')==1 and n.count_publishers('auxiliary/livox/lidar')==1
+ result={'passed':all(checks.values()),'checks':checks,'observations':data,'scope':'live topics/TF only; no motion qualification'}
+ a.output.write_text(json.dumps(result,indent=2));print(json.dumps({'passed':result['passed'],'checks':checks}))
+ n.destroy_node();rclpy.shutdown();raise SystemExit(0 if result['passed'] else 1)

@@ -1,0 +1,32 @@
+[
+  {
+    "case": 1,
+    "status": "passed",
+    "error": null,
+    "gap": 0.09744173680620782,
+    "lateral": 0.6743029980613049,
+    "contacts": 0,
+    "speed": 1.87624667797726,
+    "restarts": 1
+  },
+  {
+    "case": 2,
+    "status": "passed",
+    "error": null,
+    "gap": 0.24792084540812798,
+    "lateral": 0.8907589737752861,
+    "contacts": 0,
+    "speed": 1.8904479052415175,
+    "restarts": 0
+  },
+  {
+    "case": 3,
+    "status": "passed",
+    "error": null,
+    "gap": 0.0858457171947864,
+    "lateral": 0.6418657227026905,
+    "contacts": 0,
+    "speed": 1.849914620537688,
+    "restarts": 0
+  }
+]

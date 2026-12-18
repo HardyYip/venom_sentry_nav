@@ -1,0 +1,275 @@
+[
+  {
+    "leg": "southwest-to-southeast",
+    "start": [
+      0.09998926567188704,
+      -5.950000000160552
+    ],
+    "goal": [
+      9.55,
+      -5.8
+    ],
+    "end": [
+      9.545038617481708,
+      -5.732793977781595
+    ],
+    "direct_m": 9.451201134192667,
+    "travelled_m": 15.026095080872825,
+    "start_sim": 25.488,
+    "end_sim": 55.098,
+    "samples": 16596,
+    "goal_status": 4,
+    "error": null,
+    "stop_verified": true,
+    "goal_error_m": 0.0673889066457789,
+    "truth_peak_mps": 1.930149106595024,
+    "peak_at_sim": 37.581,
+    "peak_at_xy": [
+      4.493552900762053,
+      -3.4189739105288957
+    ],
+    "controller_peak_mps": 2.0000000000000013,
+    "output_peak_mps": 1.9779178340628039,
+    "contacts": {
+      "ground": 88734,
+      "wall": 0,
+      "box": 0,
+      "elevated": 0,
+      "unknown": 0
+    }
+  },
+  {
+    "leg": "east-wall-straight",
+    "start": [
+      9.545038617481708,
+      -5.732793977781595
+    ],
+    "goal": [
+      9.55,
+      0.4
+    ],
+    "end": [
+      9.531014404645411,
+      0.2844616204683561
+    ],
+    "direct_m": 6.132795984641157,
+    "travelled_m": 6.027442636673275,
+    "start_sim": 55.098,
+    "end_sim": 64.742,
+    "samples": 5579,
+    "goal_status": 4,
+    "error": null,
+    "stop_verified": true,
+    "goal_error_m": 0.11708787288086842,
+    "truth_peak_mps": 1.998351474536183,
+    "peak_at_sim": 57.758,
+    "peak_at_xy": [
+      9.505637477978308,
+      -2.985347755109296
+    ],
+    "controller_peak_mps": 2.0000000000000027,
+    "output_peak_mps": 2.0,
+    "contacts": {
+      "ground": 29599,
+      "wall": 0,
+      "box": 0,
+      "elevated": 0,
+      "unknown": 0
+    }
+  },
+  {
+    "leg": "northeast-to-southwest",
+    "start": [
+      9.531014404645411,
+      0.2844616204683561
+    ],
+    "goal": [
+      0.12,
+      -5.75
+    ],
+    "end": [
+      0.19197607335220024,
+      -5.723911861801728
+    ],
+    "direct_m": 11.179531259106932,
+    "travelled_m": 11.679608680287432,
+    "start_sim": 64.742,
+    "end_sim": 88.074,
+    "samples": 12967,
+    "goal_status": 4,
+    "error": null,
+    "stop_verified": true,
+    "goal_error_m": 0.07655812229837831,
+    "truth_peak_mps": 1.9202007984168983,
+    "peak_at_sim": 74.761,
+    "peak_at_xy": [
+      5.248937108688511,
+      -2.5019659852744613
+    ],
+    "controller_peak_mps": 2.0,
+    "output_peak_mps": 1.9796883365152587,
+    "contacts": {
+      "ground": 69435,
+      "wall": 0,
+      "box": 0,
+      "elevated": 0,
+      "unknown": 0
+    }
+  },
+  {
+    "leg": "south-wall",
+    "start": [
+      0.19197607335220024,
+      -5.723911861801728
+    ],
+    "goal": [
+      4.8,
+      -5.9
+    ],
+    "end": [
+      4.7412067772237805,
+      -5.919556287604872
+    ],
+    "direct_m": 4.611387160169133,
+    "travelled_m": 4.708686343525644,
+    "start_sim": 88.074,
+    "end_sim": 101.963,
+    "samples": 7966,
+    "goal_status": 4,
+    "error": null,
+    "stop_verified": true,
+    "goal_error_m": 0.06196040210730261,
+    "truth_peak_mps": 1.3967654465176877,
+    "peak_at_sim": 89.624,
+    "peak_at_xy": [
+      0.8095721299988381,
+      -5.867681542455509
+    ],
+    "controller_peak_mps": 1.9623393295238694,
+    "output_peak_mps": 1.4459276163708332,
+    "contacts": {
+      "ground": 43578,
+      "wall": 0,
+      "box": 0,
+      "elevated": 0,
+      "unknown": 0
+    }
+  },
+  {
+    "leg": "central-straight",
+    "start": [
+      4.7412067772237805,
+      -5.919556287604872
+    ],
+    "goal": [
+      4.8,
+      0.4
+    ],
+    "end": [
+      4.783004358649261,
+      0.28178265250946266
+    ],
+    "direct_m": 6.319829769483565,
+    "travelled_m": 6.306107529204018,
+    "start_sim": 101.963,
+    "end_sim": 114.101,
+    "samples": 6789,
+    "goal_status": 4,
+    "error": null,
+    "stop_verified": true,
+    "goal_error_m": 0.11943279730719443,
+    "truth_peak_mps": 1.9991031038988953,
+    "peak_at_sim": 106.068,
+    "peak_at_xy": [
+      4.718041351885282,
+      -4.660669166182993
+    ],
+    "controller_peak_mps": 2.0000000000000018,
+    "output_peak_mps": 2.0,
+    "contacts": {
+      "ground": 37738,
+      "wall": 0,
+      "box": 0,
+      "elevated": 0,
+      "unknown": 0
+    }
+  },
+  {
+    "leg": "center-to-southeast",
+    "start": [
+      4.783004358649261,
+      0.28178265250946266
+    ],
+    "goal": [
+      9.25,
+      -5.65
+    ],
+    "end": [
+      9.238578565870288,
+      -5.580147500947136
+    ],
+    "direct_m": 7.4256377164832585,
+    "travelled_m": 8.75115061930416,
+    "start_sim": 114.101,
+    "end_sim": 133.303,
+    "samples": 10776,
+    "goal_status": 4,
+    "error": null,
+    "stop_verified": true,
+    "goal_error_m": 0.07078008746469384,
+    "truth_peak_mps": 1.9102413312405433,
+    "peak_at_sim": 127.041,
+    "peak_at_xy": [
+      9.001257809419991,
+      -3.0008827847994293
+    ],
+    "controller_peak_mps": 2.0,
+    "output_peak_mps": 1.9454552279541124,
+    "contacts": {
+      "ground": 55690,
+      "wall": 0,
+      "box": 0,
+      "elevated": 0,
+      "unknown": 0
+    }
+  },
+  {
+    "leg": "southeast-to-west",
+    "start": [
+      9.238578565870288,
+      -5.580147500947136
+    ],
+    "goal": [
+      0.1,
+      -0.45
+    ],
+    "end": [
+      0.1268664541710116,
+      -0.5124728247903731
+    ],
+    "direct_m": 10.480077842557183,
+    "travelled_m": 17.925993319575298,
+    "start_sim": 133.303,
+    "end_sim": 165.377,
+    "samples": 17929,
+    "goal_status": 4,
+    "error": null,
+    "stop_verified": true,
+    "goal_error_m": 0.06800485421653168,
+    "truth_peak_mps": 1.9496878201069663,
+    "peak_at_sim": 146.865,
+    "peak_at_xy": [
+      5.12362449497627,
+      -2.586229947604973
+    ],
+    "controller_peak_mps": 2.0000000000000013,
+    "output_peak_mps": 1.9518821058643678,
+    "contacts": {
+      "ground": 91746,
+      "wall": 0,
+      "box": 0,
+      "elevated": 0,
+      "unknown": 0
+    }
+  }
+]
