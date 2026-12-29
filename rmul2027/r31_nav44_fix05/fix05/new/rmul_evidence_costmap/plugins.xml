@@ -1,0 +1,5 @@
+<library path="rmul_evidence_costmap">
+  <class type="rmul_evidence_costmap::EvidenceLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Timestamped 3D positive and free-space evidence.</description>
+  </class>
+</library>

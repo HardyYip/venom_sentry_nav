@@ -1,0 +1,55 @@
+from pathlib import Path
+import time,os,signal,subprocess as sp,sys,shlex,json,yaml
+w=Path.cwd();home=Path.home(); jobs=[]
+def shutdown(*args):raise SystemExit
+signal.signal(signal.SIGTERM,shutdown)
+def start(name,args,cwd=w):
+ print('start',name,flush=True)
+ with open(name+'.log','w') as log:
+  p=sp.Popen(args,cwd=cwd,stdout=log,stderr=sp.STDOUT,start_new_session=True)
+ jobs.append((name,p));Path(name+'.pid').write_text(str(p.pid))
+def check():
+ for n,p in jobs:
+  if p.poll()!=None:raise RuntimeError(n+' exited')
+def pause(t):
+ end=time.monotonic()+t
+ while time.monotonic()<end:check();time.sleep(.2)
+assert not sp.run(['pgrep','-x','Nero|livox_ros_drive|pointlio_mappin|controller_serv|bt_navigator']).returncode==0
+assert sp.check_output(['git','-C',home/'Nero','rev-parse','--short','HEAD']).strip()==b'5b5ef3c'
+src=yaml.safe_load((home/'Nero/config/sentry.yaml').read_text())
+fb=src['sentry_gimbal_feedback'];big=fb['big']
+assert (fb['radar_yaw_offset_rad'],big['zero_rad'],big['direction'],big['position_max_rad'],big['can']['id'])==(-1.35254984,.129510948,1,12.5,36)
+cfg=yaml.safe_load(Path('stack/mount.yaml').read_text())
+cfg['nav44'].update(supervised_idle_axis=True,feedback_source='can1_dm4310_024',runtime_json=str(w/'monitor/runtime.json'),socket=str(w/'nav.sock'),calibration_verified=True,monitor_timing_verified=True)
+Path('mount-live.yaml').write_text(yaml.safe_dump(cfg))
+try:
+ for name,prefix in [('driver','"$D"'),('lio','"$L"')]:
+  line=next(l for l in Path('../sensors.sh').read_text().splitlines() if l.startswith('timeout ') and prefix in l)
+  args=shlex.split(os.path.expandvars(line[line.index(prefix):].split(' >')[0]))
+  start(name,args);pause(5 if name=='driver' else 15)
+ script=home/'rmul-single-mid-20261218/releases/r28-view-0laAcA/r31/stack/check_lio_static.py'
+ r=sp.check_output(['python3',script,'--seconds','4'],timeout=20)
+ Path('pose.json').write_bytes(r)
+ pose=json.loads(r)['stationary_pose'];print(pose,flush=True)
+ assert pose['max_translation_from_first_m']<.08 and pose['max_rotation_from_first_deg']<5
+ check()
+ start('nero',['./build/Nero','--config','config/sentry.yaml','--monitor-dir',str(w/'monitor'),'--ipc-socket',str(w/'nav.sock')],home/'Nero')
+ pause(3)
+ m=json.loads(Path('monitor/runtime.json').read_text())
+ assert m['ipc_running'] and m['control_enabled'] and not m['mock_can'] and not any(m['target_chassis_'+k] for k in ('vx','vy','wz'))
+ start('adapter',['python3','-Bu','state_adapter.py','--arm','--lio-deskew','--evidence-required','--mount',str(w/'mount-live.yaml')],w/'stack')
+ pause(4)
+ assert 'manual_stop' in Path('adapter.log').read_text()
+ start('nav',['ros2','launch',str(w/'stack/navigation_c072_recovery.launch.py'),'params:='+str(w.parent/'candidate/nav44.yaml'),'evidence_source:=evidence_source.py'])
+ while True:pause(2)
+finally:
+ # Stop only processes created in this session. Signal all immediately
+ # so navigation shutdown cannot delay the Nero stop on shutdown.
+ for n,p in reversed(jobs):
+  if p.poll() is None:
+   try:os.killpg(p.pid,signal.SIGINT)
+   except ProcessLookupError:pass
+ for n,p in reversed(jobs):
+  if p.poll() is None:
+   try:p.wait(6)
+   except sp.TimeoutExpired:os.killpg(p.pid,signal.SIGTERM)

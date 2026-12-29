@@ -1,0 +1,56 @@
+mount_confirmed: true
+translation_xyz_m:
+- -0.02463046921722088
+- 0.1189068645585148
+- 0.3780019628088321
+rpy_deg:
+- 1.5011095739486058
+- 59.56805488370133
+- 102.50460439816862
+robot_radius_m: 0.30
+yaw_feedback:
+  enabled: true
+  confirmed: true
+  topic: /joint_states
+  joint_name: gimbal_yaw_joint
+  pivot_xyz_m:
+  - 0.0
+  - 0.0
+  - 0.1675759199223838
+  encoder_zero_rad: 0.0
+  encoder_sign: 1.0
+  max_interpolation_gap_s: 0.15
+  timeout_s: 0.25
+imu_health:
+  enabled: true
+  topic: /livox/imu
+  timeout_s: 0.25
+view_control:
+  enabled: true
+  confirmed: true
+  observation_timeout_s: null
+  slew_rad_s: 1.2
+  imu_from_scan_translation_m:
+  - -0.011
+  - -0.02329
+  - 0.04412
+  imu_from_scan_rotation:
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+  - 0.0
+  - 0.0
+  - 0.0
+  - 1.0
+obstacle_max_height_m: 0.85
+
+nav44:
+  socket: /tmp/nero_cmd_vel.sock
+  runtime_json: null
+  # R31 chassis convention was (-vx, -vy). Compensate in the frame once.
+  # Nero #44 rotates by joint - 1.35254984. Do not invert again.
+  radar_in_base_at_joint_zero_rad: 1.7890428135897931
+  calibration_verified: false
+  monitor_timing_verified: false
