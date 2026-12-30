@@ -18,9 +18,9 @@ struct Point
 
 // Conservative circle enclosing the 0.58 m by 0.50 m chassis and 2 cm padding.
 inline constexpr double padded_radius_m = 0.4111;
-inline constexpr double normal_clearance_m = 0.35;
-inline constexpr double escape_end_clearance_m = 0.40;
-inline constexpr double max_escape_m = 0.85;
+inline constexpr double normal_clearance_m = 0.32;
+inline constexpr double escape_end_clearance_m = 0.34;
+inline constexpr double max_escape_m = 1.20;
 inline constexpr double escape_speed_mps = 0.60;
 
 inline Point along(Point from, double angle, double distance)
@@ -100,8 +100,10 @@ inline std::optional<Point> find(
   const nav2_costmap_2d::Costmap2D & grid, Point start, Point goal, double radius)
 {
   const double step = grid.getResolution() / 2.0;
-  const double initial = clearance(grid, start, escape_end_clearance_m);
-  if (initial <= radius) {
+  const double query_limit = std::max(escape_end_clearance_m, radius + 0.05);
+  const double floor_radius = std::min(radius, 0.12);
+  const double initial = clearance(grid, start, query_limit);
+  if (initial <= floor_radius) {
     return std::nullopt;
   }
 
@@ -113,8 +115,8 @@ inline std::optional<Point> find(
     auto previous = initial;
     for (double d = step; d <= max_escape_m; d += step) {
       const auto pt = along(start, angle, d);
-      const auto next = clearance(grid, pt, escape_end_clearance_m);
-      if (next <= radius || next + 1.e-6 < previous) {
+      const auto next = clearance(grid, pt, query_limit);
+      if (next <= floor_radius || next + 1.e-6 < previous) {
         break;
       }
       if (next >= escape_end_clearance_m && !inscribed(grid, pt)) {

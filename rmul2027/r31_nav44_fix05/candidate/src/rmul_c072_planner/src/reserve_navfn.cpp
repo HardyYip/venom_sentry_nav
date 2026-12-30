@@ -155,7 +155,9 @@ public:
       if (inflation_escape::clearance(original, origin, normal_clearance_m) <
         normal_clearance_m || inscribed(original, origin))
       {
-        const auto endpoint = find(original, origin, target, padded_radius_m);
+        const double escape_radius =
+          (single_ && footprint_radius_ > 0.0) ? (footprint_radius_ + 0.01) : padded_radius_m;
+        const auto endpoint = find(original, origin, target, escape_radius);
         if (!endpoint) {
           throw nav2_core::PlannerException("Inflated start has no physically clear outward segment");
         }

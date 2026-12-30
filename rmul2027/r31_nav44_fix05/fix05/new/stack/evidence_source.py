@@ -12,7 +12,7 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from rclpy.serialization import deserialize_message, serialize_message
+from rclpy.serialization import serialize_message
 from rclpy.time import Time
 from livox_ros_driver2.msg import CustomMsg
 from nav_msgs.msg import Odometry
@@ -22,15 +22,13 @@ from std_msgs.msg import Header
 from std_msgs.msg import String
 from near_obstacle_source import TimedHistory, rotate_z, stamp_ns
 from source_geometry import mount, geometry, intersections, heading, history
-from geometry_filter import unique_first_rows
+from geometry_filter import (unique_first_rows, inside_cylinder, HIT, FREE, NEAR,
+                             PROTECT, NO_RETURN, WEAK_NEAR, UPPER_RETURN)
 from weak_signature import recurring
 
-HIT, FREE, NEAR, PROTECT, NO_RETURN, WEAK_NEAR = 1, 2, 4, 8, 16, 32
-UPPER_RETURN=64
-PAIR_NS=10_000_000
-MAX_AGE = 350_000_000
+MAX_AGE = 500_000_000
 MAX_TAIL_NS = 5_000_000
-RADIUS = float(mount["robot_radius_m"])
+CYLINDER = mount["self_cylinder"]
 
 
 def raw_scan(data):
@@ -67,8 +65,11 @@ def raw_scan(data):
     # and multi-line support, so it is never a clearing ray.
     weak=near_range&(tags==0x20)&(lines<4)
     near[weak]=2+lines[weak]
-    keep = valid&(range_<=5.)&((high&(range_>.25))|(near>0))
-    return base,int(base+offsets[valid].max()) if valid.any() else base,points[keep],base+offsets[keep],high[keep],near[keep]
+    # Clean 0x10 returns beyond the near band can mark, never clear.
+    far = (range_ > .60) & (high | ((tags & 0x3f) == 0x10))
+    keep = valid & (range_ <= 5.) & (far | (near > 0))
+    end = int(base + offsets[valid].max()) if valid.any() else base
+    return base, end, points[keep], base+offsets[keep], high[keep], near[keep]
 
 
 def supported_near_clusters(chassis, near_codes, candidates):
@@ -145,23 +146,21 @@ def evidence(scan,stamps,high,near,poses,yaws):
     pan=pan[:,0]
     chassis,gimbal=geometry.link_coordinates(scan,pan)
     origin_chassis,origin_gimbal=geometry.ray_origins(pan)
-    own=geometry.mask.inside(chassis,"chassis")|geometry.mask.inside(gimbal,"gimbal_yaw")
-    clutter=geometry.measured_gimbal_clutter(scan,pan,chassis)
-    # The optical origin is offset from the chassis centre. Treat newly
-    # admitted short beams as marking-only beyond the measured footprint.
-    # They must clear both CAD masks; never extend clearing inside .25 m.
-    short=np.einsum('ij,ij->i',scan,scan)<=.25**2
-    outside=np.einsum('ij,ij->i',chassis[:,:2],chassis[:,:2])>RADIUS**2
-    external=~own&~clutter&(~short|outside)
-    if np.any(short & external):
-        idx=np.flatnonzero(short & external)
-        a,b=origin_chassis[idx],chassis[idx]
-        c,d=origin_gimbal[idx],gimbal[idx]
-        frac=(.10/np.linalg.norm(scan[idx],axis=1))[:,None]
-        blocked=intersections(a+(b-a)*frac,b,geometry.mask.layers["chassis"])
-        blocked|=intersections(c+(d-c)*frac,d,geometry.mask.layers["gimbal_yaw"])
-        external[idx[blocked]]=False
-    height=(chassis[:,2]>=.06)&(chassis[:,2]<=geometry.max_height)
+    distance = np.linalg.norm(scan, axis=1)
+    height = (chassis[:,2] >= .06) & (chassis[:,2] <= geometry.max_height)
+    external = ~inside_cylinder(chassis, CYLINDER)
+    external &= ~geometry.measured_gimbal_clutter(scan, pan, chassis)
+    # Use the actual solid parts for line of sight. A cylinder intersection
+    # would reject every ray because the MID360 is inside the envelope.
+    idx = np.flatnonzero(external & (chassis[:,2] >= -.10))
+    if len(idx):
+        frac = (.10 / distance[idx])[:, None]
+        for origin, endpoint, link in ((origin_chassis, chassis, "chassis"),
+                                       (origin_gimbal, gimbal, "gimbal_yaw")):
+            a, b = origin[idx], endpoint[idx]
+            blocked = intersections(a + (b-a)*frac, b, geometry.mask.layers[link])
+            external[idx[blocked]] = False
+
     near_mark=(near==1)&external&height
     weak_candidates=(near>=2)&external&height
     weak_ids=np.flatnonzero(weak_candidates)
@@ -171,35 +170,21 @@ def evidence(scan,stamps,high,near,poses,yaws):
     recurring_weak=recurring(scan,near,np.flatnonzero(weak_candidates))
     independent=weak_candidates & ~recurring_weak
     weak_near=supported_near_clusters(chassis,near,independent)
-    # A vertical return outside the configured chassis radius can seed
-    # additional occupied evidence, never a free ray.
-    vertical_candidates = independent & (np.linalg.norm(chassis[:, :2], axis=1) > RADIUS)
-    weak_near |= supported_vertical_near_clusters(chassis, near, vertical_candidates)
-    ray_valid=high&external&~short&(np.linalg.norm(chassis[:,:2],axis=1)>RADIUS)&(chassis[:,2]>=-.10)&(chassis[:,2]<=geometry.max_height)
-    # The obstacle height clips markings, not the measured path to a
-    # higher background. Only steep, genuine returns can cross a high
-    # near-field voxel. No missing or weak ray may use this channel.
-    upper=high & external & ~short & (chassis[:,2]>geometry.max_height)
-    upper &= (chassis[:,2]-origin_chassis[:,2]) > .25*np.linalg.norm(scan,axis=1)
-    ray_ids=np.flatnonzero(ray_valid | upper)
-    if len(ray_ids):
-        distance=np.linalg.norm(scan[ray_ids],axis=1)
-        f=(.10/distance)[:,None]
-        a=origin_chassis[ray_ids]; b=chassis[ray_ids]
-        c=origin_gimbal[ray_ids]; d=gimbal[ray_ids]
-        blocked=intersections(a+(b-a)*f,b-(b-a)*f,geometry.mask.layers["chassis"])
-        blocked|=intersections(c+(d-c)*f,d-(d-c)*f,geometry.mask.layers["gimbal_yaw"])
-        ray_valid[ray_ids[blocked]]=False
-        upper[ray_ids[blocked]]=False
-    flags=FREE*ray_valid.astype(np.uint8)
-    flags[(ray_valid&height)|near_mark]|=HIT
+    weak_near |= supported_vertical_near_clusters(chassis, near, independent)
+    clearable = high & external & (distance > .25)
+    ray_valid = clearable & (chassis[:,2] >= -.10) & (chassis[:,2] <= geometry.max_height)
+    upper = clearable & (chassis[:,2] > geometry.max_height)
+    upper &= (chassis[:,2] - origin_chassis[:,2]) > 0.
+    flags = FREE * ray_valid.astype(np.uint8)
+    far_mark = (near == 0) & external & height & (distance > .60)
+    flags[far_mark | near_mark] |= HIT
     flags[near_mark]|=NEAR
     flags[weak_near]|=HIT|WEAK_NEAR
     if recurring_weak.any():
         # Only veto a free vote if the original near detector would have
         # accepted this return. Unqualified clutter must not block clearing.
         original=supported_near_clusters(chassis,near,weak_candidates)
-        original |= supported_vertical_near_clusters(chassis,near,weak_candidates & outside)
+        original |= supported_vertical_near_clusters(chassis,near,weak_candidates)
         flags[original & (flags==0)] = PROTECT
     flags[upper]=UPPER_RETURN
     chosen=flags>0
@@ -291,31 +276,6 @@ def absence_rays(raw, poses, yaws, cutoff=None):
     return base,rays[first]
 
 
-def decode_cloud(msg):
-    if not msg.width*msg.height:
-        return np.empty((0,3))
-    fields={f.name:f.offset for f in msg.fields}
-    n=msg.width*msg.height
-    return np.column_stack([np.ndarray((n,),dtype=">f4" if msg.is_bigendian else "<f4",
-        buffer=bytes(msg.data),offset=fields[k],strides=(msg.point_step,)) for k in ("x","y","z")])
-
-def combine_marking(rays,marks):
-    # Current raw high-confidence endpoints protect already occupied voxels.
-    # New far occupancy comes from the matched Point-LIO marking cloud.
-    # Near returns remain immediate positive observations from the raw scan.
-    rays=rays.copy()
-    flags=rays[:,6].astype(int)
-    far=(flags&HIT!=0)&(flags&(NEAR|WEAK_NEAR)==0)
-    flags[far]=(flags[far]&~HIT)|PROTECT
-    rays[:,6]=flags
-    marks=marks[np.isfinite(marks).all(axis=1)]
-    if len(marks):
-        marks=marks[(marks[:,2]>=.06)&(marks[:,2]<=geometry.max_height)]
-        if len(marks):
-            origin=np.broadcast_to(rays[0,3:6],marks.shape)
-            rays=np.vstack((rays,np.column_stack((marks,origin,np.full(len(marks),HIT)))))
-    return rays
-
 def cloud(stamp,rays):
     msg=PointCloud2()
     msg.header.stamp=Time(nanoseconds=int(stamp)).to_msg()
@@ -328,12 +288,10 @@ def cloud(stamp,rays):
 
 
 class EvidenceSource(Node):
-    def __init__(self,paired=False):
+    def __init__(self):
         super().__init__("rmul_ray_evidence_source")
-        self.paired=paired
         self.absence_enabled=os.environ.get("RMUL_SPHERICAL_ABSENCE")=="1"
         self.absence_by_base={}
-        self.marks=deque(maxlen=8)
         yaw=mount["yaw_feedback"]
         if not mount.get("mount_confirmed") or not yaw.get("confirmed"):
             raise ValueError("measured mount and yaw calibration required")
@@ -351,15 +309,10 @@ class EvidenceSource(Node):
             self.create_subscription(CustomMsg,"/livox/no_return_directions",self.on_absence,qos_profile_sensor_data,raw=True)
         self.create_subscription(Odometry,"/rmul_demo/odometry",self.on_pose,30)
         self.create_subscription(JointState,yaw["topic"],self.on_yaw,qos_profile_sensor_data)
-        if paired:
-            self.create_subscription(PointCloud2,"/rmul_demo/obstacles",self.on_mark,qos_profile_sensor_data)
+        # Compatibility outputs for Foxglove and the optional VoxelLayer.
+        self.mark_pub = self.create_publisher(PointCloud2, "/rmul_demo/obstacles", qos_profile_sensor_data)
+        self.clear_pub = self.create_publisher(PointCloud2, "/rmul_demo/clearing_points", qos_profile_sensor_data)
         self.create_timer(.02,self.drain)
-
-    def on_mark(self,msg):
-        if msg.header.frame_id=="odom":
-            stamp=stamp_ns(msg.header.stamp)
-            if not self.marks or stamp>self.marks[-1][0]:
-                self.marks.append((stamp,decode_cloud(msg)))
 
     def on_pose(self,msg):
         if msg.header.frame_id=="odom" and msg.child_frame_id=="base_link":
@@ -408,18 +361,6 @@ class EvidenceSource(Node):
             if aligned is None:
                 return
             cutoff,keep=aligned
-            marks=None
-            if self.paired:
-                if not self.marks or self.marks[-1][0]<end-PAIR_NS:
-                    return
-                nearest=min(self.marks,key=lambda item:abs(item[0]-end))
-                if abs(nearest[0]-end)>PAIR_NS:
-                    if self.marks[-1][0]<end+PAIR_NS:
-                        return
-                    self.pending.popleft()
-                    self.status.publish(String(data=json.dumps({"valid":False,"stamp_ns":end,"reason":"matched_mark_unavailable"})))
-                    continue
-                marks=nearest[1]
             self.pending.popleft()
             processing_started=time.monotonic()
             trimmed=len(stamps)-int(keep.sum())
@@ -427,12 +368,6 @@ class EvidenceSource(Node):
             if rays is None or not len(rays):
                 self.status.publish(String(data=json.dumps({"valid":False,"stamp_ns":end,"reason":"no_complete_evidence","aligned":covered})))
                 continue
-            near_points=rays[(rays[:,6].astype(int)&(NEAR|WEAK_NEAR))!=0,:3]
-            header=Header(stamp=Time(nanoseconds=int(end)).to_msg(),frame_id="odom")
-            self.near_pub.publish(point_cloud2.create_cloud_xyz32(header,near_points.astype(np.float32)))
-            self.near_status.publish(String(data=json.dumps({"source_stamp_ns":end,"near_candidates":int(np.count_nonzero(near)),"aligned_points":covered,"marking_points":len(near_points)})))
-            if self.paired:
-                rays=combine_marking(rays,marks)
             absence_count=0
             if self.absence_enabled:
                 raw=self.absence_by_base.pop(base,None)
@@ -446,6 +381,17 @@ class EvidenceSource(Node):
                 self.status.publish(String(data=json.dumps({"valid":False,"stamp_ns":end,"reason":"processing_deadline_missed"})))
                 continue
             self.publisher.publish(cloud(end,rays))
+            flags = rays[:,6].astype(np.uint8)
+            near_mask = (flags & (NEAR | WEAK_NEAR)) != 0
+            header = Header(stamp=Time(nanoseconds=int(end)).to_msg(), frame_id="odom")
+            for pub, mask in ((self.near_pub, near_mask),
+                              (self.mark_pub, (flags & HIT != 0) & ~near_mask),
+                              (self.clear_pub, flags & FREE != 0)):
+                if pub.get_subscription_count():
+                    pub.publish(point_cloud2.create_cloud_xyz32(header, rays[mask,:3].astype(np.float32)))
+            self.near_status.publish(String(data=json.dumps({
+                "source_stamp_ns":end, "near_candidates":int(np.count_nonzero(near)),
+                "aligned_points":covered, "marking_points":int(near_mask.sum())})))
             self.status.publish(String(data=json.dumps({"valid":True,"stamp_ns":end,"rays":len(rays),"near_hits":int(np.count_nonzero(rays[:,6].astype(int)&(NEAR|WEAK_NEAR))),"native_absence_rays":absence_count,"trimmed_tail_points":trimmed,"tail_cutoff_ms":(end-cutoff)/1e6,"processing_ms":(time.monotonic()-processing_started)*1000,"publish_age_ms":age/1e6})))
 
 
@@ -489,9 +435,7 @@ def offline(bag,out):
 if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("--bag",type=Path);parser.add_argument("--out",type=Path)
-    mode=parser.add_mutually_exclusive_group()
-    mode.add_argument('--paired',action='store_true',default=True)
-    mode.add_argument('--raw-only',action='store_true')
+    parser.add_argument('--raw-only', action='store_true', help=argparse.SUPPRESS)
     args,ros_args=parser.parse_known_args()
     if args.bag:
         if args.out is None:
@@ -499,7 +443,7 @@ if __name__=="__main__":
         offline(args.bag,args.out)
     else:
         rclpy.init(args=ros_args)
-        node=EvidenceSource(not args.raw_only)
+        node=EvidenceSource()
         try:
             rclpy.spin(node)
         finally:

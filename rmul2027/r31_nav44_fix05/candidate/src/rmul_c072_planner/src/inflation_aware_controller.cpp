@@ -341,8 +341,8 @@ private:
     // not a sum of absolute increments, so back-and-forth odom jitter cancels.
     for (auto it = stationary_history_.rbegin(); it != stationary_history_.rend(); ++it) {
       const double span = now.t - it->t;
-      if (span >= .8 && span <= 1.3) {
-        return std::hypot(now.x - it->x, now.y - it->y) <= .05;
+      if (span >= .25 && span <= .8) {
+        return std::hypot(now.x - it->x, now.y - it->y) <= .04;
       }
     }
     return false;
@@ -368,7 +368,7 @@ private:
       if (!still_since_) {
         still_since_ = stamp;
       }
-      if (stamp - *still_since_ < .25) {
+      if (stamp - *still_since_ < .05) {
         return output;
       }
     }
@@ -399,7 +399,9 @@ private:
         // The outward ray is monotonic to the exit. Check enough clear
         // distance beyond it to stop from the requested exit speed.
         const auto required = stoppingDistance(limit, reaction_seconds);
-        const auto available = escape::freeBrakingDistance(*grid, *endpoint, angle, required);
+        // find() already verified a 0.04 m clear stop_margin beyond *endpoint.
+        const auto available = std::max(
+          0.04, escape::freeBrakingDistance(*grid, *endpoint, angle, required));
         speed = available < required ? speedForStoppingDistance(available, reaction_seconds) : limit;
       }
     }

@@ -39,7 +39,7 @@ params = {
         'progress_checker_plugin': 'progress_checker', 'goal_checker_plugins': ['general_goal_checker'],
         'controller_plugins': ['FollowPath'],
         'progress_checker': {'plugin': 'nav2_controller::SimpleProgressChecker',
-                             'required_movement_radius': .15, 'movement_time_allowance': 3.},
+                             'required_movement_radius': .15, 'movement_time_allowance': 8.},
         'general_goal_checker': {'plugin': 'nav2_controller::SimpleGoalChecker',
                                  'xy_goal_tolerance': .10, 'yaw_goal_tolerance': 6.28, 'stateful': True},
         'FollowPath': follow}},
@@ -71,10 +71,11 @@ params = {
 if args.predict:
     if not args.evidence:
         p.error('single MID prediction requires evidence')
-    # Bound lattice cost for the single-lidar 0.35 m/s configuration only.
+    # Bound lattice cost for the single-lidar low/medium-speed configuration.
     # Preserve trajectory resolution and all collision / braking critics.
-    if cap <= .35:
-        follow.update(vx_samples=35,vy_samples=35,continuous_progress=True)
+    if cap <= 1.0:
+        params['controller_server']['ros__parameters']['controller_frequency'] = 10.
+        follow.update(vx_samples=15,vy_samples=15,continuous_progress=True)
     grid=params['planner_server']['ros__parameters']['GridBased']
     grid.update(plugin='rmul_c072_planner/ReserveNavfn',single_mid_odom=True,
                 allow_inflation_escape=True,moving_route_prediction_seconds=3.)
@@ -84,10 +85,12 @@ if args.predict:
         follow[key+'.scale']=weight
 for side, width in [('local', 6), ('global', 12)]:
     name = side + '_costmap'
+    update_hz = 5. if side == 'local' else 3.
+    publish_hz = 4. if side == 'local' else 2.
     params[name] = {name: {'ros__parameters': {
         'use_sim_time': False, 'global_frame': 'odom', 'robot_base_frame': 'base_link',
         'rolling_window': True, 'width': width, 'height': width, 'resolution': .05,
-        'update_frequency': 10. if args.predict else 5., 'publish_frequency': 10. if args.predict else 2., 'transform_tolerance': .25,
+        'update_frequency': update_hz, 'publish_frequency': publish_hz, 'transform_tolerance': .25,
         'robot_radius': radius, 'footprint_padding': 0.0, 'track_unknown_space': False,
         'always_send_full_costmap': True, 'plugins': ['obstacle_layer', 'inflation_layer'],
         'obstacle_layer': {
@@ -116,7 +119,7 @@ for side, width in [('local', 6), ('global', 12)]:
                              'raytrace_max_range': 5., 'raytrace_min_range': .1,
                              'min_obstacle_height': -.10, 'max_obstacle_height': max_height}},
         'inflation_layer': {'plugin': 'nav2_costmap_2d::InflationLayer',
-                            'inflation_radius': .55, 'cost_scaling_factor': 2.6}}}}
+                            'inflation_radius': .38, 'cost_scaling_factor': 5.0}}}}
 for side in ('local','global'):
     name=side+'_costmap'
     cost=params[name][name]['ros__parameters']
@@ -130,7 +133,9 @@ for side in ('local','global'):
             'raytrace_min_range':.10,'raytrace_max_range':5.0,
             'endpoint_margin':.20,'hit':.85,'miss':args.evidence_miss,
             'entry_threshold':1.0,'exit_threshold':.3,'score_clip':2.0,
-            'maturity_hits':5,'immature_decay':.2,'recent_hit_hold':args.evidence_hold,'sensor_timeout':.35,'current_mark_persistence':.35,'body_history_radius':min(.30,radius)}
+            'maturity_hits':5,'immature_decay':.2,'recent_hit_hold':args.evidence_hold,
+            'stale_hold_s':8.0,'stale_decay':.6,'sensor_timeout':.50,
+            'current_mark_persistence':.35,'body_history_radius':min(.30,radius)}
     if args.keepout:
         # Keepout cost filters run after the ordinary obstacle inflation.
         # Inflate their physical boundary as well for the circular footprint.

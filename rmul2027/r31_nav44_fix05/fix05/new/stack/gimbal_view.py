@@ -38,11 +38,26 @@ def limited_planar_command(command, previous, elapsed, speed_cap, accel_cap):
 
 class ActiveView:
     def __init__(self, config):
-        self.policy = ViewPolicy(timeout=config.get('observation_timeout_s', 8.))
-        self.steering = StableHeading()
-        self.intent_steering = StableHeading()
-        self.initial_command_policy = ViewPolicy(timeout=config.get('observation_timeout_s', 8.))
+        obs_s = float(config.get('observation_s', .4))
+        min_frames = int(config.get('minimum_frames', 3))
+        stable_s = float(config.get('stable_heading_s', .30))
+        self.policy = ViewPolicy(timeout=config.get('observation_timeout_s', 8.),
+                                 observation=obs_s, frames=min_frames)
+        self.steering = StableHeading(seconds=stable_s)
+        self.intent_steering = StableHeading(seconds=stable_s)
+        self.initial_command_policy = ViewPolicy(timeout=config.get('observation_timeout_s', 8.),
+                                                 observation=obs_s, frames=min_frames)
         self.coverage = MeasuredCoverage()
+        self.align_gyro = float(config.get('align_gyro_rad_s', .08))
+        if not math.isfinite(self.align_gyro) or not 0 < self.align_gyro <= 1.0:
+            raise ValueError('align_gyro_rad_s must be in (0, 1.0]')
+        self.turn_lookahead = float(config.get('turn_lookahead_m', 1.35))
+        if not math.isfinite(self.turn_lookahead) or not .4 <= self.turn_lookahead <= 3.0:
+            raise ValueError('turn_lookahead_m must be in [0.4, 3.0]')
+        self.gate_motion = bool(config.get('gate_motion', True))
+        self.gaze_deadband = float(config.get('gaze_deadband_rad', .10))
+        if not math.isfinite(self.gaze_deadband) or not 0 <= self.gaze_deadband <= .5:
+            raise ValueError('gaze_deadband_rad must be in [0, 0.5]')
         self.t_imu_scan = np.array(config['imu_from_scan_translation_m'], dtype=float)
         self.r_imu_scan = np.array(config['imu_from_scan_rotation'], dtype=float).reshape(3,3)
         if (self.t_imu_scan.shape != (3,) or not np.isfinite(self.t_imu_scan).all() or
@@ -50,8 +65,8 @@ class ActiveView:
             not math.isclose(np.linalg.det(self.r_imu_scan),1.,abs_tol=1e-6)):
             raise ValueError('invalid calibrated IMU-to-scan transform')
         self.slew = float(config.get('slew_rad_s', .8))
-        if not 0 < self.slew <= 1.2:
-            raise ValueError('gimbal slew must be greater than zero and at most 1.2 rad per second')
+        if not 0 < self.slew <= 3.5:
+            raise ValueError('gimbal slew must be greater than zero and at most 3.5 rad per second')
         self.active_id = None
         self.multiple_goals = False
         self.recheck_until=-1.
@@ -88,28 +103,18 @@ class ActiveView:
         if len(points) and np.isfinite(points).all():
             self.plan = (stamp,wall,points)
 
-    def observe(self, stamp, points, base_rotation_odom, rotation, translation, self_radius, robot_xy):
+    def observe_odom(self, stamp, points):
         if not self.active_id:
             return
-        # Two confirmations from the same physical MID: original deskewed
-        # returns and geometrically processed low-height surface support.
-        # Neither is treated as free-space evidence.
-        finite = points[np.isfinite(points).all(axis=1)]
-        if not len(finite):
-            return
-        base = finite @ rotation.T + translation
-        offset = np.r_[robot_xy,0.]
-        delta = base @ base_rotation_odom.T + offset
-        self.coverage.add('raw',stamp,delta)
-        mask=(delta[:,2]>.10)&(delta[:,2]<.65)
-        self.flank=(stamp,delta[mask,:2])
-        height = base[:,2]
-        distance = np.linalg.norm(base[:,:2],axis=1)
-        support = base[(height>=-.15)&(height<=.6)&(distance>self_radius)&(distance<=3.)]
+        # MeasuredCoverage evaluates range and bearing against the current
+        # chassis pose. Keep the independent horizontal-cell support check.
+        self.coverage.add('raw', stamp, points)
+        flank = (points[:,2] > .10) & (points[:,2] < .65)
+        self.flank = (stamp, points[flank,:2])
+        support = points[(points[:,2] >= -.15) & (points[:,2] <= .6)]
         if len(support):
-            cells = np.floor(support[:,:2]/.025).astype(np.int64)
-            first=unique_first_rows(cells)
-            self.coverage.add('terrain',stamp,support[first] @ base_rotation_odom.T + offset)
+            cells = np.floor(support[:,:2] / .025).astype(np.int64)
+            self.coverage.add('terrain', stamp, support[unique_first_rows(cells)])
 
     def observation(self, heading, ros, scan_rotation, scan_origin, robot, barrier=None):
         if heading is None:
@@ -154,10 +159,48 @@ class ActiveView:
         smooth=direction(smoothed_vector,heading)
         actual=direction(smoothed_vector if output_vector is None else output_vector,heading,1e-6)
         planned=None
+        turn_planned=None
         if self.plan is not None:
             stamp,received,points=self.plan
             if -.1<=ros-stamp<=1. and wall-received<=1.:
                 planned=path_heading(points,robot[:2])
+                turn_planned=path_heading(points,robot[:2],distance=self.turn_lookahead)
+        if not self.gate_motion:
+            # Decoupled active lookahead mode: smoothly aim the big-yaw along the
+            # upcoming global path (with deadband to prevent jitter) without
+            # blocking chassis velocity. Collision safety stays in EvidenceLayer
+            # and InflationAwareController.
+            look=turn_planned if turn_planned is not None else (
+                planned if planned is not None else (smooth if smooth is not None else raw))
+            source=('path' if turn_planned is not None or planned is not None
+                    else ('smoothed' if smooth is not None else 'controller'))
+            command=None
+            gaze=None
+            if look is not None:
+                if self.policy.target is None or abs(wrap(look-self.policy.target))>self.gaze_deadband:
+                    self.policy.target=look
+                gaze=self.policy.target
+                target=current_yaw+wrap(gaze-aperture)
+                if self.target_command is None:
+                    self.target_command=current_yaw
+                self.target_command+=float(np.clip(target-self.target_command,-self.slew*dt,self.slew*dt))
+                command=self.target_command
+            self.goal_acquired=True
+            visible,fov=(ground_probes_visible(scan_rotation,scan_origin,robot,gaze)
+                         if gaze is not None else (False,[]))
+            self.last_diag={'permit':True,'reason':'ready','policy':'lookahead',
+                            'gate_motion':False,'goal_acquired':True,
+                            'gimbal_feedback_rad':current_yaw,'gimbal_target_rad':command,
+                            'aperture_rad':aperture,'look_rad':look,
+                            'initial_alternate_target_rad':None,'gaze_rad':gaze,
+                            'look_source':source,'requested_rad':raw,'smoothed_rad':smooth,
+                            'output_rad':actual if actual is not None else look,
+                            'error_rad':wrap(gaze-aperture) if gaze is not None else None,
+                            'fov_deg':fov,'fov_ok':visible,'imu_gyro_rad_s':imu_gyro,
+                            'raw_frames':0,'surface_frames':0,
+                            'output_observation':{'permit':True,'fov_ok':visible,'fov_deg':fov,
+                                                  'raw_frames':0,'surface_frames':0}}
+            return True,'ready',command
         # Remember a compact return across the route. Recheck only after
         # its lateral displacement, not for every wall along the route.
         if planned is not None and self.flank is not None and 0<=ros-self.flank[0]<.25:
@@ -230,7 +273,7 @@ class ActiveView:
                     self.policy.heading(look,wall,force=True)
             error=wrap(self.policy.target-aperture)
             visible,_=ground_probes_visible(scan_rotation,scan_origin,robot,self.policy.target)
-            aligned=visible and (self.policy.state=='ready' or (abs(error)<=math.radians(15.) and imu_gyro<=.08))
+            aligned=visible and (self.policy.state=='ready' or (abs(error)<=math.radians(15.) and imu_gyro<=self.align_gyro))
             barrier=self.policy.observation_ros
             if barrier is not None:
                 self.policy.raw=self.coverage.stamps('raw',self.policy.target,ros,barrier,robot)
@@ -242,7 +285,7 @@ class ActiveView:
                 alternate_error=wrap(alternate.target-aperture)
                 alternate_aligned=(alternate_visible and
                     (alternate.state=='ready' or
-                     (abs(alternate_error)<=math.radians(15.) and imu_gyro<=.08)))
+                     (abs(alternate_error)<=math.radians(15.) and imu_gyro<=self.align_gyro)))
                 if alternate.observation_ros is not None:
                     alternate.raw=self.coverage.stamps(
                         'raw',alternate.target,ros,alternate.observation_ros,robot)
@@ -284,13 +327,19 @@ class ActiveView:
                     gaze=wrap(gaze-float(np.clip(err,-.20,.20)))
             if self.goal_acquired and actual is not None:
                 lead=wrap(raw-actual) if raw is not None else 0.
-                bias=.50
+                turn_delta=wrap(turn_planned-actual) if turn_planned is not None else 0.
+                # Pre-aim into upcoming turns along the global path while keeping
+                # the active motion direction inside the +/-30 deg ground FOV.
+                if turn_planned is not None and abs(turn_delta)>.18:
+                    bias=float(np.clip(turn_delta*1.2,-.52,.52))
+                else:
+                    bias=0.
                 if planned is not None:
                     goal=self.plan[2][-1]-robot[:2]
                     bearing=math.atan2(goal[1],goal[0])
-                    if abs(wrap(bearing-actual))>.60:
+                    if abs(turn_delta)<=.12 and abs(wrap(bearing-actual))>.60:
                         bias=float(np.clip(wrap(bearing-actual),-.48,.48))
-                    if self.flank is not None and 0<=ros-self.flank[0]<.25 and abs(wrap(bearing-actual))<.60:
+                    if self.flank is not None and 0<=ros-self.flank[0]<.25 and abs(wrap(bearing-actual))<.60 and abs(turn_delta)<=.20:
                         front=np.array([math.cos(bearing),math.sin(bearing)])
                         rel=self.flank[1]-robot[:2]
                         f=rel@front
@@ -306,8 +355,8 @@ class ActiveView:
                                 self.flank_until=wall+.35
                 if ros < self.recheck_until and planned is not None and abs(wrap(bearing-actual))<.60:
                     bias=float(np.clip(wrap(bearing+self.recheck_bias-actual),-.50,.50))
-                if abs(lead)>.15:
-                    bias=float(np.clip(lead,-.50,.50))
+                if abs(lead)>.15 and abs(turn_delta)<=.25:
+                    bias=float(np.clip(lead,-.52,.52))
                 gaze=wrap(actual+bias) if permit else actual
             # On a crossing, inspect the trailing side instead of chasing
             # short lived reverse commands while waiting for a clear path.
@@ -356,6 +405,8 @@ class ActiveView:
         return permit,reason,command
 
     def output_permitted(self,heading,ros,robot,base_rotation,rotation,translation):
+        if not self.gate_motion:
+            return True
         if not self.goal_acquired or self.policy.state=='failed':
             return False
         scan_rotation=base_rotation@rotation@self.r_imu_scan

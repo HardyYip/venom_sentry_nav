@@ -5,7 +5,9 @@
 #include "sensor_msgs/point_cloud2_iterator.hpp"
 #include <memory>
 #include <atomic>
+#include <condition_variable>
 #include <deque>
+#include <chrono>
 #include <mutex>
 
 namespace rmul_evidence_costmap
@@ -32,6 +34,8 @@ public:
     number("score_clip",p.clip);
     number("immature_decay",p.immature_decay);
     number("recent_hit_hold",p.recent_hit_hold);
+    number("stale_hold_s",p.stale_hold_s);
+    number("stale_decay",p.stale_decay);
     number("raytrace_min_range",p.min_range);
     number("raytrace_max_range",p.max_range);
     number("endpoint_margin",p.endpoint_margin);
@@ -60,7 +64,7 @@ public:
     rclcpp::SubscriptionOptions options;
     options.callback_group = callback_group_;
     subscription_ = node->create_subscription<sensor_msgs::msg::PointCloud2>(
-      topic_, rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
+      topic_, rclcpp::SensorDataQoS().keep_last(1), [this](sensor_msgs::msg::PointCloud2::ConstSharedPtr msg) {
         receive(*msg);
       }, options);
   }
@@ -74,7 +78,7 @@ public:
   void updateBounds(double base_x, double base_y, double, double * min_x, double * min_y,
     double * max_x, double * max_y) override
   {
-    std::lock_guard<std::mutex> lock(mutex_);
+    BoundsGuard guard(mutex_, bounds_waiters_, cv_);
     if (!enabled_ || !core_) {return;}
     auto master = layered_costmap_->getCostmap();
     // This layer is rebuilt from world keys every update. Align its index
@@ -188,8 +192,14 @@ private:
       if ((bits & NoReturn) && bits!=NoReturn) {continue;}
       rays.push_back({{*x,*y,*z},{*ox,*oy,*oz},bits});
     }
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (active_ && core_->update(rays,stamp)) {
+    using Clock = std::chrono::steady_clock;
+    using Ms = std::chrono::duration<double,std::milli>;
+    Occupancy::Timing timing;
+    const auto waiting=Clock::now();
+    std::unique_lock<std::mutex> lock(mutex_);
+    cv_.wait(lock, [this]() { return bounds_waiters_.load(std::memory_order_acquire) == 0; });
+    const auto acquired=Clock::now();
+    if (active_ && core_->update(rays,stamp,&timing)) {
       last_received_ = now; ++applied_;
       if (current_mark_persistence_>0.) {
         std::vector<Point> marks;
@@ -209,11 +219,44 @@ private:
           current_marks_.pop_front();
         }
       }
-      RCLCPP_INFO_ONCE(logger_, "Evidence applied: %zu rays, %zu states",rays.size(),core_->states().size());} else {RCLCPP_WARN_ONCE(logger_, "Evidence rejected by core: active=%d rays=%zu",active_,rays.size());}
+      const auto states=core_->states().size();
+      lock.unlock();
+      const double held=Ms(Clock::now()-acquired).count();
+      const double wait=Ms(acquired-waiting).count();
+      RCLCPP_INFO_ONCE(logger_, "Evidence applied: %zu rays, %zu states",rays.size(),states);
+      if (held+wait>=50.) {
+        RCLCPP_WARN_THROTTLE(logger_, *clock_, 1000,
+          "%s slow evidence: wait=%.2fms held=%.2fms upper=%.2fms decay=%.2fms "
+          "rays=%zu upper_rays=%zu candidates=%zu states=%zu",
+          node->get_name(),wait,held,timing.upper_ms,timing.decay_ms,
+          rays.size(),timing.upper_rays,timing.upper_candidates,states);
+      }
+    } else {
+      RCLCPP_WARN_ONCE(logger_, "Evidence rejected by core: active=%d rays=%zu",active_,rays.size());
+    }
   }
+  struct BoundsGuard {
+    std::atomic<unsigned> & waiters;
+    std::condition_variable & cv;
+    std::unique_lock<std::mutex> lock;
+    BoundsGuard(std::mutex & m, std::atomic<unsigned> & w, std::condition_variable & c)
+    : waiters(w), cv(c)
+    {
+      waiters.fetch_add(1, std::memory_order_acq_rel);
+      lock = std::unique_lock<std::mutex>(m);
+    }
+    ~BoundsGuard()
+    {
+      waiters.fetch_sub(1, std::memory_order_acq_rel);
+      if (lock.owns_lock()) {lock.unlock();}
+      cv.notify_all();
+    }
+  };
   std::unordered_map<Key,int64_t,KeyHash> interior_;
   int64_t last_report_{0};
   std::mutex mutex_;
+  std::condition_variable cv_;
+  std::atomic<unsigned> bounds_waiters_{0};
   std::unique_ptr<Occupancy> core_;
   rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr subscription_;
   std::string topic_;

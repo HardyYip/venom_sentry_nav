@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
@@ -50,6 +51,7 @@ struct Parameters
   double xy{0.05}, z{0.0625}, min_height{0.06}, max_height{0.85};
   double hit{0.85}, miss{0.15}, entry{1.0}, exit{0.3}, clip{2.0};
   double immature_decay{0.2}, recent_hit_hold{0.0}, min_range{0.1}, endpoint_margin{0.2}, max_range{5.0};
+  double stale_hold_s{0.0}, stale_decay{0.0};
   unsigned maturity_hits{5};
   // Only enable with the live, unfiltered hit overlay.
   bool transient_floor_seed{false};
@@ -93,6 +95,7 @@ public:
     if (!(p_.xy > 0 && p_.z > 0 && p_.max_height > p_.min_height &&
       p_.hit > 0 && p_.miss > 0 && p_.clip > p_.entry && p_.entry > p_.exit &&
       p_.exit >= 0 && p_.immature_decay >= 0 && p_.recent_hit_hold >= 0 && p_.maturity_hits > 0 &&
+      p_.stale_hold_s >= 0 && p_.stale_decay >= 0 &&
       p_.min_range >= 0 && p_.endpoint_margin > 0 &&
       p_.max_range > p_.min_range + p_.endpoint_margin))
     {throw std::invalid_argument("invalid 3D occupancy parameters");}
@@ -108,7 +111,11 @@ public:
   const auto & states() const {return states_;}
   int64_t stamp() const {return last_stamp_;}
 
-  bool update(const std::vector<Ray> & rays, int64_t stamp)
+  struct Timing {
+    size_t upper_rays{}, upper_candidates{};
+    double upper_ms{}, decay_ms{};
+  };
+  bool update(const std::vector<Ray> & rays, int64_t stamp, Timing * timing=nullptr)
   {
     if (stamp <= last_stamp_ || rays.empty()) {return false;}
     constexpr unsigned strong=128;
@@ -509,8 +516,14 @@ public:
         // occupied cells keep current collision evidence immediately.
         if (!s.occupied && s.weak_near_frames<2) {continue;}
       }
-      // A registered copy and a raw return from the same beam are not
-      // independent confirmations. Keep the immediate mark in the plugin.
+      // The live overlay already stops motion on the first strong near hit.
+      // Require a second scan in its hold window before persisting the voxel.
+      // Without an overlay, preserve immediate occupancy.
+      if (p_.transient_floor_seed && !s.occupied && (flags & Near) && (flags & Hit) &&
+          (!s.isolated_seed || stamp - s.isolated_seed > 350000000LL)) {
+        s.isolated_seed = stamp;
+        continue;
+      }
       if (p_.transient_floor_seed && !s.occupied && !s.hits && (flags & Hit) &&
           !weak_near && low_first.count(item.first) && !low_span.count(item.first) &&
           positions.at(item.first)[2]<=p_.min_height+.04 && !missing_segments.empty()) {
@@ -729,25 +742,76 @@ public:
         s.weak_near_confirmed=false;
       }
     }
+    using Clock = std::chrono::steady_clock;
+    const auto upper_start = Clock::now();
+    if (timing) {*timing = {}; timing->upper_rays = upper.size();}
+    // Origins vary during a scan. Distance to their bounding box is a
+    // lower bound on distance to every ray origin, including during turns.
+    constexpr double upper_range = .80;
+    Point lo{}, hi{};
+    if (!upper.empty()) {
+      lo = hi = upper.front()->origin;
+      for (const auto * ray : upper) {
+        for (int i=0; i<3; ++i) {
+          lo[i] = std::min(lo[i], ray->origin[i]);
+          hi[i] = std::max(hi[i], ray->origin[i]);
+        }
+      }
+    }
+    const auto in_range = [&](const Point & p) {
+      if (upper.empty() || p[2]<=lo[2]) return false;
+      double d2=0.;
+      for (int i=0; i<3; ++i) {
+        const double d = p[i] - std::clamp(p[i],lo[i],hi[i]);
+        d2 += d*d;
+      }
+      return d2 <= upper_range*upper_range + 1e-12;
+    };
+
+    // Index only this frame's vetoes, and only if a query is needed.
+    // A 5x5x5 window intersects at most eight 8x8x8 tiles. Test the exact
+    // voxel offsets inside each tile, including across negative coordinates.
+    std::unordered_map<Key,std::vector<Key>,KeyHash> veto_tiles;
+    bool indexed=false;
+    const auto vetoed = [&](const Key & k) {
+      if (!indexed) {
+        for (const auto & item : evidence) {
+          if (!(item.second & (Hit|Protect))) continue;
+          const auto & n=item.first;
+          veto_tiles[{n.x & ~7,n.y & ~7,n.z & ~7}].push_back(n);
+        }
+        indexed=true;
+      }
+      if (veto_tiles.empty()) return false;
+      for (int x=(k.x-2)&~7; x<=k.x+2; x+=8)
+        for (int y=(k.y-2)&~7; y<=k.y+2; y+=8)
+          for (int z=(k.z-2)&~7; z<=k.z+2; z+=8) {
+            const auto tile=veto_tiles.find({x,y,z});
+            if (tile==veto_tiles.end()) continue;
+            for (const auto & n : tile->second) {
+              if (std::abs(n.x-k.x)<=2 && std::abs(n.y-k.y)<=2 && std::abs(n.z-k.z)<=2)
+                return true;
+            }
+          }
+      return false;
+    };
+
     // Challenge only an existing high, near positive. Never seed free
     // space or change the normal hit thresholds or footprint.
     for (auto &kv:states_) {
       auto &s=kv.second;
-      if (!s.occupied || !s.near || !s.strong_support || !s.has_position ||
-          s.last_position[2]<.625 || s.last_position[2]>p_.max_height) continue;
+      if (!s.occupied || !s.near || !s.has_position ||
+          s.last_position[2]<.35 || s.last_position[2]>p_.max_height) continue;
       auto &proof=s.upper;
       if (stamp-s.last_hit<500000000LL || (proof.covered && stamp-proof.covered>450000000LL) ||
           (proof.first && stamp-proof.first>4000000000LL)) proof={};
       if (stamp-s.last_hit<500000000LL || (upper.empty() && !proof.frames)) continue;
-      bool veto=false;
-      const Key k=kv.first;
-      for (int dx=-2;dx<=2 && !veto;++dx)
-        for(int dy=-2;dy<=2 && !veto;++dy)
-          for(int dz=-2;dz<=2;++dz) {
-            auto n=evidence.find({k.x+dx,k.y+dy,k.z+dz});
-            if (n!=evidence.end() && (n->second & (Hit|Protect))) {veto=true;break;}
-          }
-      if (veto) {proof={};continue;}
+      const bool reachable=in_range(s.last_position);
+      // A nearby hit must still cancel an existing proof outside the scan.
+      if (!reachable && !proof.frames) continue;
+      if (vetoed(kv.first)) {proof={};continue;}
+      if (!reachable) continue;
+      if (timing) ++timing->upper_candidates;
       unsigned sides=0;
       for (const auto *ray:upper) {
         const auto &p=s.last_position;
@@ -755,18 +819,18 @@ public:
         const auto &b=ray->endpoint;
         double dx=b[0]-o[0],dy=b[1]-o[1],dz=b[2]-o[2];
         double x=p[0]-o[0],y=p[1]-o[1],z=p[2]-o[2];
-        if (z<=0 || x*x+y*y+z*z>.65*.65) continue;
+        if (z<=0 || x*x+y*y+z*z>upper_range*upper_range) continue;
         double l2=dx*dx+dy*dy+dz*dz;
         double u=(x*dx+y*dy+z*dz)/l2;
         if (u<=0 || u>=1 || (1-u)*(1-u)*l2<p_.endpoint_margin*p_.endpoint_margin) continue;
         double ex=u*dx-x,ey=u*dy-y,ez=u*dz-z;
-        // Continuous measured coverage within 1 cm keeps a short run
-        // alive, but only paths within 6 mm vote. Require a central pass.
+        // Continuous measured coverage within 2.5 cm keeps a short run
+        // alive; paths within 1.8 cm vote and 1.0 cm establishes central pass.
         const double miss2=ex*ex+ey*ey+ez*ez;
-        if (miss2>.010*.010) continue;
+        if (miss2>.025*.025) continue;
         proof.covered=stamp;
-        if (miss2>.006*.006) continue;
-        if (miss2<=.003*.003) proof.central=true;
+        if (miss2>.018*.018) continue;
+        if (miss2<=.010*.010) proof.central=true;
         // Require different sides of the return. A repeated grazing
         // beam may not establish clearance on its own.
         sides|=(ex<-.001?1u:0u)|(ex>.001?2u:0u)|(ey<-.001?4u:0u)|(ey>.001?8u:0u);
@@ -775,8 +839,58 @@ public:
       if (!proof.frames) proof.first=stamp;
       ++proof.frames;proof.sides|=sides;
       const bool mature=s.hits>=p_.maturity_hits;
-      if (proof.central && proof.frames>=(mature?10u:5u) && stamp-proof.first>=(mature?1000000000LL:400000000LL) &&
+      if (proof.central && proof.frames>=(mature?6u:4u) && stamp-proof.first>=(mature?500000000LL:300000000LL) &&
           ((proof.sides&3u)==3u || (proof.sides&12u)==12u)) s=State{};
+    }
+    const auto decay_start = Clock::now();
+    // Smooth blind-zone decay: preserve live obstacles and 5x5x5 Hit/Protect
+    // neighborhoods, but gradually clear unconfirmed history after stale_hold_s.
+    if (p_.stale_hold_s > 0. && p_.stale_decay > 0. && dt > 0.) {
+      const double step_dt = std::min(dt, 1.0);
+      const int64_t hold_ns = static_cast<int64_t>(p_.stale_hold_s * 1e9);
+      for (auto it=states_.begin(); it!=states_.end(); ) {
+        auto & s=it->second;
+        if (!s.occupied) {
+          const bool seed_active =
+            (s.isolated_seed>0 && stamp-s.isolated_seed<=350000000LL) ||
+            (s.last_weak_near>0 && stamp-s.last_weak_near<=350000000LL);
+          if (!seed_active) {
+            if (s.score<=0.) {
+              if (!s.last_hit || stamp-s.last_hit>=500000000LL) {
+                if (s.score<0.) {
+                  const Key & k=it->first;
+                  const Key tile{k.x & ~7,k.y & ~7,k.z & ~7};
+                  const int offset=(k.x&7)*64+(k.y&7)*8+(k.z&7);
+                  free_[tile][offset]=s.score;
+                }
+                it=states_.erase(it);
+                continue;
+              }
+            } else if (s.last_hit>0 && stamp-s.last_hit>=hold_ns && !vetoed(it->first)) {
+              s.score = std::max(0., s.score - p_.stale_decay * step_dt);
+              if (s.score <= p_.exit) {
+                it=states_.erase(it);
+                continue;
+              }
+            }
+          }
+          ++it;
+          continue;
+        }
+        if (s.last_hit>0 && stamp-s.last_hit>=hold_ns && !vetoed(it->first)) {
+          s.score = std::max(0., s.score - p_.stale_decay * step_dt);
+          if (s.score <= p_.exit) {
+            it=states_.erase(it);
+            continue;
+          }
+        }
+        ++it;
+      }
+    }
+    if (timing) {
+      using Ms = std::chrono::duration<double,std::milli>;
+      timing->upper_ms = Ms(decay_start-upper_start).count();
+      timing->decay_ms = Ms(Clock::now()-decay_start).count();
     }
     return true;
   }
@@ -882,30 +996,27 @@ private:
         Key cell{index[0], index[1], index[2]};
         const double low = cell.z * p_.z;
         if (low + p_.z > p_.min_height && low <= p_.max_height) {
+          const auto old=states_.find(cell);
+          const bool has_old=old!=states_.end();
           // No-return observations cannot create unknown/free state.
-          if (direct && origin) {
-            auto old=states_.find(cell);
-            if (old!=states_.end() && old->second.occupied && old->second.near &&
-                old->second.has_position && sector(start,end,old->second.last_position,.010)) {
-              direct->emplace(cell,*origin);
-            }
+          if (direct && origin && has_old && old->second.occupied && old->second.near &&
+              old->second.has_position && sector(start,end,old->second.last_position,.010)) {
+            direct->emplace(cell,*origin);
           }
           if (flag==MeasuredTail || flag==FloorTail) {
-            const auto previous=states_.find(cell);
-            if (previous!=states_.end() && previous->second.occupied && (previous->second.near || (flag==FloorTail && bottom(previous->second))) &&
-              previous->second.has_position) {
-              const unsigned region=sector(start,end,previous->second.last_position,previous->second.near?.018:.012);
+            if (has_old && old->second.occupied && (old->second.near || (flag==FloorTail && bottom(old->second))) &&
+              old->second.has_position) {
+              const unsigned region=sector(start,end,old->second.last_position,old->second.near?.018:.012);
               if (region) {evidence[cell]|=region;}
             }
           } else if (flag==Free) {
             auto & bits=evidence[cell];
             bits |= flag;
-            auto old=states_.find(cell);
-            if (old!=states_.end() && old->second.occupied && old->second.near &&
+            if (has_old && old->second.occupied && old->second.near &&
                 old->second.has_position) {
               bits |= sector(start,end,old->second.last_position);
             }
-            if (through && !(bits & 0x100000u) && old!=states_.end() &&
+            if (through && !(bits & 0x100000u) && has_old &&
                 old->second.occupied && old->second.has_position &&
                 (old->second.near || old->second.near_surface)) {
               const auto & point=old->second.last_position;
@@ -928,10 +1039,9 @@ private:
               }
             }
           } else {
-            const auto existing=states_.find(cell);
-            if (existing!=states_.end() && existing->second.occupied &&
-              (flag!=NearAbsence || existing->second.weak_near_confirmed ||
-                (existing->second.near_surface && !existing->second.near))) {
+            if (has_old && old->second.occupied &&
+              (flag!=NearAbsence || old->second.weak_near_confirmed ||
+                (old->second.near_surface && !old->second.near))) {
               auto & votes=evidence[cell];
               votes |= flag;
               if (flag==NearAbsence || flag==NoReturn) {

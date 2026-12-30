@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Bridge Point-LIO's IMU pose and body cloud to the chassis odometry frame."""
+"""Bridge Point-LIO poses to chassis odometry and check raw MID360 coverage."""
 import argparse
-from nav44 import Link, Monitor
+from nav44 import FRAME_CHASSIS, FRAME_RADAR, Link, Monitor
 from idle_axis import IdleAxis
 import json
 from collections import deque
@@ -20,13 +20,13 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from sensor_msgs.msg import Imu, JointState, PointCloud2
 from sensor_msgs_py import point_cloud2
-from std_msgs.msg import Bool, String, Header
+from std_msgs.msg import Bool, Float32, String
 from action_msgs.msg import GoalStatusArray
 from action_msgs.srv import CancelGoal
 from std_srvs.srv import SetBool
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
-from geometry_filter import geometric_points
+from geometry_filter import FREE, HIT, WEAK_NEAR
 from gimbal_transform import YawHistory, imu_mount_at_yaw
 from gimbal_view import ActiveView, limited_planar_command
 
@@ -99,9 +99,6 @@ class Adapter(Node):
         self.rpy = np.radians(config['rpy_deg'])
         self.base_from_imu = rotation_rpy(*self.rpy)
         self.radius = float(config['robot_radius_m'])
-        self.obstacle_max_height = float(config.get('obstacle_max_height_m', 2.))
-        if not .06 < self.obstacle_max_height <= 2.:
-            raise ValueError('invalid obstacle height')
         if not np.isfinite([*self.mount, *self.rpy, self.radius]).all() or not 0 < self.radius < .5:
             raise ValueError('check measured mount and radius against filter bounds')
         if arm and config.get('mount_confirmed') is not True:
@@ -114,6 +111,9 @@ class Adapter(Node):
         self.yaw_pivot = np.array(feedback.get('pivot_xyz_m', [0., 0., 0.]), dtype=float)
         self.yaw_zero = float(feedback.get('encoder_zero_rad', 0.))
         self.yaw_sign = float(feedback.get('encoder_sign', 1.))
+        self.yaw_time_offset = float(feedback.get('time_offset_s', 0.))
+        if not math.isfinite(self.yaw_time_offset) or abs(self.yaw_time_offset) > .25:
+            raise ValueError('invalid big-yaw time_offset_s')
         if self.dynamic_yaw:
             if self.yaw_pivot.shape != (3,) or not np.isfinite(self.yaw_pivot).all():
                 raise ValueError('invalid yaw pivot')
@@ -136,6 +136,7 @@ class Adapter(Node):
         self.imu_gyro = math.inf
         self.external_stop = False
         self.recovery_stop = False
+        self.scan_spin_rad_s = 0.0
         self.manual_stop = bool(arm)
         self.manual_stop_since = time.monotonic() if self.manual_stop else None
         self.chassis_coast = False
@@ -157,9 +158,7 @@ class Adapter(Node):
         self.view_poses = deque(maxlen=64)
         self.raw_vector = np.zeros(2)
         self.pose_queue = deque(maxlen=64)
-        self.cloud_queue = deque(maxlen=32)
-        self.last_pose_input = self.last_cloud_input = 0.
-        self.first_pose_stamp = None
+        self.last_pose_input = 0.
         self.tf = TransformBroadcaster(self)
         self.static_tf = StaticTransformBroadcaster(self)
         self.origin = None
@@ -172,9 +171,14 @@ class Adapter(Node):
         self.last_status = None
         self.ready_since = math.inf
         self.odom_pub = self.create_publisher(Odometry, '/rmul_demo/odometry', 10)
-        self.cloud_pub = self.create_publisher(PointCloud2, '/rmul_demo/obstacles', qos_profile_sensor_data)
-        self.clearing_pub = self.create_publisher(PointCloud2, '/rmul_demo/clearing_points', qos_profile_sensor_data)
         nav44=config['nav44']
+        frame = {'chassis': FRAME_CHASSIS, 'radar': FRAME_RADAR}[nav44.get('velocity_frame','chassis')]
+        source = nav44.get('feedback_source', 'monitor')
+        if source not in ('monitor', 'can1_dm4310_024', 'nero_ipc_nrfb'):
+            raise ValueError('unknown big yaw feedback source')
+        self.nrfb = arm and source == 'nero_ipc_nrfb'
+        self.monitor_ok = not self.nrfb
+        self.last_monitor_check = -math.inf
         self.idle_axis = IdleAxis() if arm and nav44.get('supervised_idle_axis') is True else None
         if arm:
             if not (nav44.get('calibration_verified') is True and
@@ -188,16 +192,19 @@ class Adapter(Node):
             if not nav44.get('socket') or not nav44.get('runtime_json'):
                 raise ValueError('missing Nero socket or runtime path')
             self.monitor=Monitor(nav44['runtime_json'])
-            if nav44.get('feedback_source')=='can1_dm4310_024':
+            if source=='can1_dm4310_024':
                 from axis44 import Axis44
                 self.monitor=Axis44(self.monitor)
             self.feedback_pub=self.create_publisher(JointState,self.yaw_topic,qos_profile_sensor_data)
             self.create_timer(.02,self.read_big_axis)
         else:
             self.preview_pub=self.create_publisher(Twist,'/rmul_demo/cmd_vel_preview',1)
-        # Preview and hardware encode exactly the same radar frame.
-        offset=float(nav44['radar_in_base_at_joint_zero_rad'])
-        self.cmd_pub=Link(self,offset,nav44['socket'] if arm else None)
+        self.cmd_pub = Link(self, float(nav44['radar_in_base_at_joint_zero_rad']),
+                            nav44['socket'] if arm else None,
+                            float(nav44.get('chassis_yaw_in_base_rad', 0.)), frame,
+                            feedback=self.nrfb)
+        if self.nrfb:
+            self.cmd_pub.subscribe_feedback(force=True)
         self.status_pub = self.create_publisher(String, '/rmul_demo/status', 10)
         latch_qos = QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE,
                                durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -207,17 +214,18 @@ class Adapter(Node):
         self.manual_stop_pub.publish(Bool(data=self.manual_stop))
         suffix = '_deskewed' if lio_deskew else ''
         self.create_subscription(Odometry, '/rmul_demo/lio/aft_mapped_to_init'+suffix, self.on_pose, qos_profile_sensor_data)
-        self.create_subscription(PointCloud2, '/rmul_demo/lio/cloud_registered_body'+suffix, self.on_cloud, qos_profile_sensor_data)
+        self.create_subscription(PointCloud2, '/rmul_demo/ray_evidence', self.on_cloud, qos_profile_sensor_data)
         if evidence_required:
             self.create_subscription(String,'/rmul_demo/ray_evidence_status',self.on_evidence,10)
         self.create_subscription(Twist, '/rmul_demo/cmd_vel_nav', self.on_command, 1)
         self.create_subscription(Twist, '/rmul_demo/cmd_vel_raw', self.on_raw, 1)
-        if self.dynamic_yaw:
+        if self.dynamic_yaw and not self.nrfb:
             self.create_subscription(JointState, self.yaw_topic, self.on_joint, qos_profile_sensor_data)
         if self.imu_required:
             self.create_subscription(Imu, self.imu_topic, self.on_imu, qos_profile_sensor_data)
         self.create_subscription(Bool, '/safety_stop', self.on_external_stop, 10)
         self.create_subscription(Bool, '/recovery/stop', self.on_recovery_stop, 10)
+        self.create_subscription(Float32, '/rmul_demo/scan_spin_rad_s', self.on_scan_spin, 10)
         if self.view is not None:
             if view.get('track_gaze',False):
                 from rmul_c072_planner.msg import ObservedObstacles
@@ -234,24 +242,54 @@ class Adapter(Node):
         try:
             if self.count_publishers(self.yaw_topic)>1:
                 raise RuntimeError('duplicate joint feedback')
-            sample=self.monitor.read(self.get_clock().now().nanoseconds)
-            if sample is None:return
-            stamp,value=sample
-            if self.idle_axis is not None:
-                stopped=self.manual_stop or self.external_stop or self.recovery_stop or bool(self.fault)
-                mode='locked' if stopped else ('tracking' if self.active_goal_ids else 'idle')
-                self.idle_axis.observe(stamp*1e-9,value,mode)
-            msg=JointState()
-            msg.header.stamp.sec,msg.header.stamp.nanosec=divmod(stamp,10**9)
-            msg.name=[self.yaw_joint]
-            msg.position=[value]
-            self.feedback_pub.publish(msg)
+            now_ns = self.get_clock().now().nanoseconds
+            if self.nrfb:
+                samples = self.cmd_pub.drain_feedback(now_ns)
+                now = time.monotonic()
+                if now - self.last_monitor_check >= .1:
+                    self.last_monitor_check = now
+                    self.monitor_ok = False
+                    self.monitor_ok = self.monitor.check_health(now_ns)
+                if not self.monitor_ok:
+                    return
+            else:
+                sample = self.monitor.read(now_ns)
+                if sample is None:
+                    return
+                samples = [(*sample, None, None)]
+            added = False
+            last_pub = None
+            for stamp, value, velocity, _ in samples:
+                if self.nrfb:
+                    # NRFB is calibrated. Feed every 200 Hz CAN sample to YawHistory,
+                    # and publish only the newest sample at 50 Hz on /joint_states.
+                    if (self.fault or not self.fresh_stamp(stamp*1e-9, self.yaw_history.timeout)
+                            or not self.yaw_history.add(stamp*1e-9, value, now)):
+                        continue
+                    added = True
+                if self.idle_axis is not None:
+                    stopped = self.manual_stop or self.external_stop or self.recovery_stop or bool(self.fault)
+                    spinning = abs(self.scan_spin_rad_s) > 1e-3
+                    mode = 'locked' if stopped else ('tracking' if (self.active_goal_ids or spinning) else 'idle')
+                    self.idle_axis.observe(stamp*1e-9, value, mode)
+                last_pub = (stamp, value, velocity)
+            if added:
+                self.drain()
+            if last_pub is not None:
+                stamp, value, velocity = last_pub
+                msg = JointState()
+                msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(stamp, 10**9)
+                msg.name = [self.yaw_joint]
+                msg.position = [value]
+                if velocity is not None:
+                    msg.velocity = [velocity]
+                self.feedback_pub.publish(msg)
         except RuntimeError as e:
             self.fault=str(e)
         except (OSError,KeyError,ValueError,TypeError,OverflowError):
             return  # no synthetic samples; existing freshness checks inhibit motion
 
-    def fresh_stamp(self, stamp, max_age=.35):
+    def fresh_stamp(self, stamp, max_age=.50):
         age = self.get_clock().now().nanoseconds * 1e-9 - stamp
         return -.1 <= age <= max_age and stamp > 0
 
@@ -276,6 +314,16 @@ class Adapter(Node):
     def on_recovery_stop(self,msg):
         self.recovery_stop = msg.data
 
+    def on_scan_spin(self,msg):
+        val = float(msg.data)
+        if not math.isfinite(val):
+            return
+        val = float(np.clip(val, -4.0, 4.0))
+        if abs(val) < 0.05:
+            val = 0.0
+        self.scan_spin_rad_s = val
+        self.get_logger().info(f'scan_spin_rad_s set to {val:.2f} rad/s')
+
     def on_goals(self,msg):
         self.active_goal_ids = [bytes(x.goal_info.goal_id.uuid).hex() for x in msg.status_list if x.status in (1,2,3)]
         if self.view is not None:
@@ -295,6 +343,7 @@ class Adapter(Node):
     def on_manual_stop(self,request,response):
         if request.data:
             self.manual_stop=True
+            self.scan_spin_rad_s=0.0
             self.manual_stop_since=time.monotonic()
             self.chassis_coast=False
             self.last_output=np.zeros(2)
@@ -361,7 +410,7 @@ class Adapter(Node):
     def mount_at(self, stamp):
         if not self.dynamic_yaw:
             return self.base_from_imu, self.mount, 0.
-        yaw = self.yaw_history.at(stamp)
+        yaw = self.yaw_history.at(stamp + self.yaw_time_offset)
         if yaw is None:
             return None
         rotation, translation = imu_mount_at_yaw(
@@ -371,7 +420,6 @@ class Adapter(Node):
     def drain(self):
         if self.fault:
             self.pose_queue.clear()
-            self.cloud_queue.clear()
             return
         # A sensor sample may arrive just before its bracketing joint sample.
         while self.pose_queue:
@@ -381,32 +429,12 @@ class Adapter(Node):
                 continue
             mount = self.mount_at(stamp)
             if mount is None:
-                if self.yaw_history.samples and self.yaw_history.samples[-1][0] >= stamp:
+                if self.yaw_history.samples and self.yaw_history.samples[-1][0] >= stamp + self.yaw_time_offset:
                     self.pose_queue.popleft()
                     continue
                 break
             self.pose_queue.popleft()
             self.process_pose(msg, mount)
-            if self.fault:
-                return
-        while self.cloud_queue:
-            stamp, msg = self.cloud_queue[0]
-            if not self.fresh_stamp(stamp):
-                self.cloud_queue.popleft()
-                continue
-            if self.pose_stamp is None or self.pose_stamp + 1e-7 < stamp:
-                break
-            if stamp < self.first_pose_stamp - 1e-7 or self.pose_stamp - stamp > .20:
-                self.cloud_queue.popleft()
-                continue
-            mount = self.mount_at(stamp)
-            if mount is None:
-                if self.yaw_history.samples and self.yaw_history.samples[-1][0] >= stamp:
-                    self.cloud_queue.popleft()
-                    continue
-                break
-            self.cloud_queue.popleft()
-            self.process_cloud(msg, mount)
             if self.fault:
                 return
 
@@ -443,7 +471,6 @@ class Adapter(Node):
             if self.origin is None:
                 normal = rotation_rpy(0, 0, -yaw)
                 self.origin = (normal, base)
-                self.first_pose_stamp = ts
                 parent = 'gimbal_yaw' if self.dynamic_yaw else 'base_link'
                 offset = self.mount - self.yaw_pivot if self.dynamic_yaw else self.mount
                 self.static_tf.sendTransform([
@@ -468,8 +495,10 @@ class Adapter(Node):
                 old_t, old_xy, old_heading = self.previous
                 dt = ts - old_t
                 delta = xy - old_xy
-                if np.linalg.norm(delta) > .20 or abs(math.atan2(math.sin(heading-old_heading), math.cos(heading-old_heading))) > .35:
-                    raise ValueError('odometry discontinuity, restart after checking localization')
+                dxy = float(np.linalg.norm(delta))
+                dyaw = abs(math.atan2(math.sin(heading-old_heading), math.cos(heading-old_heading)))
+                if dxy > .20 or dyaw > .35:
+                    raise ValueError(f'odometry discontinuity (dxy={dxy:.3f}m dyaw={math.degrees(dyaw):.1f}deg dt={dt:.3f}s), restart after checking localization')
                 if .01 <= dt <= .5:
                     body_speed = (rotation_rpy(0, 0, -heading) @ np.r_[delta/dt, 0.])[:2]
                     odom.twist.twist.linear.x, odom.twist.twist.linear.y = map(float, body_speed)
@@ -488,64 +517,30 @@ class Adapter(Node):
             self.latch(str(exc))
 
     def on_cloud(self, msg):
+        # Evidence endpoints already include per-point yaw and odometry.
         ts = stamp_seconds(msg.header.stamp)
-        if self.fault or not self.fresh_stamp(ts) or ts <= self.last_cloud_input:
-            return
-        if msg.header.frame_id != 'body' or msg.width * msg.height == 0:
-            return
-        self.last_cloud_input = ts
-        if not self.dynamic_yaw:
-            self.process_cloud(msg, self.mount_at(ts))
-            return
-        self.cloud_queue.append((ts, msg))
-        self.drain()
-
-    def process_cloud(self, msg, mount):
-        if self.fault:
-            return
-        ts = stamp_seconds(msg.header.stamp)
-        if msg.header.frame_id != 'body' or not self.fresh_stamp(ts) or (self.cloud_stamp is not None and ts <= self.cloud_stamp):
-            return
-        if self.pose_stamp is None or abs(ts - self.pose_stamp) > .20 or msg.width * msg.height == 0:
+        if (self.fault or msg.header.frame_id != 'odom' or not self.fresh_stamp(ts)
+                or not msg.width * msg.height or self.pose_stamp is None
+                or abs(ts - self.pose_stamp) > .40
+                or (self.cloud_stamp is not None and ts <= self.cloud_stamp)):
             return
         try:
-            # Humble returns a structured array on recent sensor_msgs_py versions.
-            values = point_cloud2.read_points(msg, field_names=('x','y','z'), skip_nans=True)
+            fields = ('x', 'y', 'z', 'flags')
+            values = point_cloud2.read_points(msg, field_names=fields, skip_nans=True)
             if isinstance(values, np.ndarray) and values.dtype.names:
-                points = np.column_stack([values[name].reshape(-1) for name in ('x','y','z')])
+                data = np.column_stack([values[name].reshape(-1) for name in fields])
             else:
-                points = np.asarray(list(values)).reshape(-1, 3)
-            if len(points) == 0 or not np.isfinite(points).all(axis=1).any():
+                data = np.asarray(list(values)).reshape(-1, 4)
+            data = data[np.isfinite(data).all(axis=1)]
+            flags = data[:, 3].astype(np.uint8)
+            # No-return, protection and weak-only points cannot grant motion.
+            points = data[((flags & (HIT | FREE)) != 0) & ((flags & WEAK_NEAR) == 0), :3]
+            if not len(points):
                 return
-            sample = next((p for p in reversed(self.view_poses) if abs(p[0]-ts)<=1e-7), None)
-            if sample is None:
-                return
-            _, xy, heading, rotation, translation, _ = sample
-            base_rotation = rotation_rpy(0.,0.,heading)
-            filtered, counts = geometric_points(
-                points, rotation, translation, self_radius=self.radius,
-                min_height=.06, max_height=self.obstacle_max_height, min_range=.2, max_range=5.,
-                voxel_size=.025, preserve_height=True)
-            # Marking is already filtered in the real sensor frame. Transform
-            # with the measured source-time chassis and yaw pose before publishing.
-            world_points = (filtered @ rotation.T + translation) @ base_rotation.T + np.r_[xy,0.]
-            marking_header = Header(stamp=msg.header.stamp, frame_id='odom')
-            self.cloud_pub.publish(point_cloud2.create_cloud_xyz32(marking_header, world_points.astype(np.float32)))
-            header = Header(stamp=msg.header.stamp, frame_id='mid_imu')
-            # Preserve observed floor returns for costmap raytracing. The obstacle
-            # stream still contains only height-filtered endpoints.
-            finite = points[np.isfinite(points).all(axis=1)]
-            distance = np.linalg.norm(finite - self.scan_origin, axis=1)
-            base_points = finite @ rotation.T + translation
-            horizontal = np.linalg.norm(base_points[:, :2], axis=1)
-            clearing = finite[(distance >= .2) & (distance <= 5.) &
-                              (horizontal > self.radius) &
-                              (base_points[:, 2] >= -.10) & (base_points[:, 2] <= self.obstacle_max_height)]
-            self.clearing_pub.publish(point_cloud2.create_cloud_xyz32(
-                header, clearing.astype(np.float32)))
-            self.obstacle_diag = dict(counts, cloud_stamp=ts, clearing_points=len(clearing))
             if self.view is not None:
-                self.view.observe(ts,points,base_rotation,rotation,translation,self.radius,xy)
+                self.view.observe_odom(ts, points)
+            self.obstacle_diag = dict(cloud_stamp=ts, measured_points=len(points),
+                                      marking_points=int(np.count_nonzero(flags & HIT)))
             self.cloud_stamp = ts
             self.cloud_received = time.monotonic()
         except (ValueError, TypeError, AssertionError) as exc:
@@ -564,20 +559,22 @@ class Adapter(Node):
         now = time.monotonic()
         status = self.fault or 'ready'
         if not self.fault:
-            if self.dynamic_yaw and not self.yaw_history.healthy(
+            if not self.monitor_ok:
+                status = 'nero_monitor_unhealthy'
+            elif self.dynamic_yaw and not self.yaw_history.healthy(
                     self.get_clock().now().nanoseconds * 1e-9, now):
                 status = 'gimbal_feedback_stale'
             elif self.imu_required and (self.imu_stamp is None or
                     now-self.imu_received > self.imu_timeout or
                     not self.fresh_stamp(self.imu_stamp,self.imu_timeout)):
                 status = 'primary_imu_stale'
-            elif (self.pose_stamp is None or now - self.pose_received > .35 or
+            elif (self.pose_stamp is None or now - self.pose_received > .50 or
                 not self.fresh_stamp(self.pose_stamp)):
                 status = 'odometry_stale'
-            elif (self.cloud_stamp is None or now - self.cloud_received > .35 or
+            elif (self.cloud_stamp is None or now - self.cloud_received > .50 or
                   not self.fresh_stamp(self.cloud_stamp)):
                 status = 'obstacle_cloud_stale'
-            elif self.evidence_required and (self.evidence_stamp is None or now-self.evidence_received>.35 or not self.fresh_stamp(self.evidence_stamp)):
+            elif self.evidence_required and (self.evidence_stamp is None or now-self.evidence_received>.50 or not self.fresh_stamp(self.evidence_stamp)):
                 status = 'ray_evidence_stale'
         if self.external_stop or self.recovery_stop:
             status='external_or_recovery_stop'
@@ -618,6 +615,12 @@ class Adapter(Node):
                         and not self.recovery_stop and not self.fault
                         and not np.any(raw) and not np.any(smooth) and not np.any(self.last_output)):
                     target=self.idle_axis.correction(stamp,yaw,healthy)
+            if abs(self.scan_spin_rad_s) > 1e-3:
+                if (healthy and not self.manual_stop and not self.external_stop
+                        and not self.recovery_stop and not self.fault):
+                    target = yaw + float(np.clip(self.scan_spin_rad_s / 5.0, -.80, .80))
+                else:
+                    target = None
             if target is not None and healthy:
                 try:
                     decoded=self.cmd_pub.aim(target)
@@ -629,7 +632,8 @@ class Adapter(Node):
                         self.gimbal_pub.publish(cmd)
                 except (OSError,ValueError) as e:
                     self.fault=status='nav44_observation_failed: '+str(e)
-            view_diagnostic = json.dumps(dict(self.view.last_diag, marking=self.obstacle_diag),
+            view_diagnostic = json.dumps(dict(self.view.last_diag, marking=self.obstacle_diag,
+                                              scan_spin_rad_s=self.scan_spin_rad_s),
                                          separators=(',', ':'))
             self.view_pub.publish(String(data=view_diagnostic))
             if self.view.active_id and now - self.last_view_log >= 1.:
@@ -709,6 +713,7 @@ def main():
             print("NAV44 packets velocity,observation",node.cmd_pub.count,flush=True)
             # Allow the asynchronous publisher to deliver the final stop.
             time.sleep(.05)
+        node.cmd_pub.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

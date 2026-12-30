@@ -18,7 +18,7 @@ class YawHistory:
             raise ValueError('invalid yaw interpolation/timeout interval')
         self.max_gap = max_gap_s
         self.timeout = timeout_s
-        self.samples = deque(maxlen=200)
+        self.samples = deque(maxlen=1000)
 
     def add(self, stamp, angle, received):
         if not all(math.isfinite(x) for x in (stamp, angle, received)) or stamp <= 0:

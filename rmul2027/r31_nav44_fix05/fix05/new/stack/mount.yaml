@@ -8,6 +8,9 @@ rpy_deg:
 - 59.56805488370133
 - 102.50460439816862
 robot_radius_m: 0.30
+# Outward-rounded CAD envelope in base_link, independent of planner footprint.
+# Chassis r=0.2707551, yaw r=0.2150414 with pivot z=0.16757592 m.
+self_cylinder: {radius_m: 0.271, min_z_m: -0.049, max_z_m: 0.568}
 yaw_feedback:
   enabled: true
   confirmed: true
@@ -28,8 +31,15 @@ imu_health:
 view_control:
   enabled: true
   confirmed: true
+  gate_motion: false
   observation_timeout_s: null
-  slew_rad_s: 1.2
+  slew_rad_s: 2.0
+  observation_s: 0.20
+  minimum_frames: 2
+  align_gyro_rad_s: 0.35
+  stable_heading_s: 0.15
+  turn_lookahead_m: 1.35
+  gaze_deadband_rad: 0.10
   imu_from_scan_translation_m:
   - -0.011
   - -0.02329
@@ -49,8 +59,11 @@ obstacle_max_height_m: 0.85
 nav44:
   socket: /tmp/nero_cmd_vel.sock
   runtime_json: null
-  # R31 chassis convention was (-vx, -vy). Compensate in the frame once.
-  # Nero #44 rotates by joint - 1.35254984. Do not invert again.
+  feedback_source: nero_ipc_nrfb
+  velocity_frame: chassis
+  # R31 base_link (+102.50 deg) and Nero chassis (-77.50 deg) differ by pi (180 deg).
+  chassis_yaw_in_base_rad: 3.141592653589793
+  # Radar mounting angle is used for gaze and the optional radar velocity frame.
   radar_in_base_at_joint_zero_rad: 1.7890428135897931
   calibration_verified: false
   monitor_timing_verified: false
