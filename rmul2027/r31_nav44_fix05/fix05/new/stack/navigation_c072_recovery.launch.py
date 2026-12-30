@@ -12,7 +12,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('params'),
         DeclareLaunchArgument('autostart',default_value='true'),
-        DeclareLaunchArgument('evidence_source', default_value='near_obstacle_source.py'),
+        DeclareLaunchArgument('evidence_source', default_value='evidence_source.py'),
         ExecuteProcess(cmd=[sys.executable,PathJoinSubstitution([str(Path(__file__).resolve().parent),LaunchConfiguration('evidence_source')])],output='screen'),
         Node(package='nav2_planner',executable='planner_server',name='planner_server',output='screen',parameters=[params]),
         Node(package='nav2_controller',executable='controller_server',name='controller_server',output='screen',parameters=[params],remappings=[('cmd_vel','/rmul_demo/cmd_vel_raw')]),

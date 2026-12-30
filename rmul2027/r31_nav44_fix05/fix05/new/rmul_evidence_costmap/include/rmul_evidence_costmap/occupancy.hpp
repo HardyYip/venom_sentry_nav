@@ -509,8 +509,14 @@ public:
         // occupied cells keep current collision evidence immediately.
         if (!s.occupied && s.weak_near_frames<2) {continue;}
       }
-      // A registered copy and a raw return from the same beam are not
-      // independent confirmations. Keep the immediate mark in the plugin.
+      // The live overlay already stops motion on the first strong near hit.
+      // Require a second scan in its hold window before persisting the voxel.
+      // Without an overlay, preserve immediate occupancy.
+      if (p_.transient_floor_seed && !s.occupied && (flags & Near) && (flags & Hit) &&
+          (!s.isolated_seed || stamp - s.isolated_seed > 350000000LL)) {
+        s.isolated_seed = stamp;
+        continue;
+      }
       if (p_.transient_floor_seed && !s.occupied && !s.hits && (flags & Hit) &&
           !weak_near && low_first.count(item.first) && !low_span.count(item.first) &&
           positions.at(item.first)[2]<=p_.min_height+.04 && !missing_segments.empty()) {

@@ -88,28 +88,18 @@ class ActiveView:
         if len(points) and np.isfinite(points).all():
             self.plan = (stamp,wall,points)
 
-    def observe(self, stamp, points, base_rotation_odom, rotation, translation, self_radius, robot_xy):
+    def observe_odom(self, stamp, points):
         if not self.active_id:
             return
-        # Two confirmations from the same physical MID: original deskewed
-        # returns and geometrically processed low-height surface support.
-        # Neither is treated as free-space evidence.
-        finite = points[np.isfinite(points).all(axis=1)]
-        if not len(finite):
-            return
-        base = finite @ rotation.T + translation
-        offset = np.r_[robot_xy,0.]
-        delta = base @ base_rotation_odom.T + offset
-        self.coverage.add('raw',stamp,delta)
-        mask=(delta[:,2]>.10)&(delta[:,2]<.65)
-        self.flank=(stamp,delta[mask,:2])
-        height = base[:,2]
-        distance = np.linalg.norm(base[:,:2],axis=1)
-        support = base[(height>=-.15)&(height<=.6)&(distance>self_radius)&(distance<=3.)]
+        # MeasuredCoverage evaluates range and bearing against the current
+        # chassis pose. Keep the independent horizontal-cell support check.
+        self.coverage.add('raw', stamp, points)
+        flank = (points[:,2] > .10) & (points[:,2] < .65)
+        self.flank = (stamp, points[flank,:2])
+        support = points[(points[:,2] >= -.15) & (points[:,2] <= .6)]
         if len(support):
-            cells = np.floor(support[:,:2]/.025).astype(np.int64)
-            first=unique_first_rows(cells)
-            self.coverage.add('terrain',stamp,support[first] @ base_rotation_odom.T + offset)
+            cells = np.floor(support[:,:2] / .025).astype(np.int64)
+            self.coverage.add('terrain', stamp, support[unique_first_rows(cells)])
 
     def observation(self, heading, ros, scan_rotation, scan_origin, robot, barrier=None):
         if heading is None:

@@ -1,6 +1,19 @@
-"""Height, self and horizontal-cell filtering from the C078 single-MID workspace."""
+"""Source-time chassis geometry and raw MID360 evidence flags."""
 import math
 import numpy as np
+
+HIT, FREE, NEAR, PROTECT, NO_RETURN, WEAK_NEAR, UPPER_RETURN = 1, 2, 4, 8, 16, 32, 64
+
+
+def inside_cylinder(points, cylinder):
+    """Filter endpoints in base_link. The emitting origin itself is inside."""
+    r = float(cylinder['radius_m'])
+    lo, hi = float(cylinder['min_z_m']), float(cylinder['max_z_m'])
+    if not all(map(math.isfinite, (r, lo, hi))) or r <= 0 or lo >= hi:
+        raise ValueError('invalid self cylinder')
+    x, y, z = points.T
+    return (x*x + y*y <= r*r) & (z >= lo) & (z <= hi)
+
 
 def unique_first_rows(keys):
     """Same first indices and ascending signed lexicographic order as np.unique(axis=0)."""
@@ -15,26 +28,3 @@ def unique_first_rows(keys):
     ordered=biased.astype(np.dtype(">u"+str(rows.dtype.itemsize)))
     packed=ordered.view(np.dtype((np.void,rows.dtype.itemsize*rows.shape[1]))).ravel()
     return np.unique(packed,return_index=True)[1]
-
-
-def geometric_points(points,rotation,translation,*,self_radius,min_height=.06,max_height=2.,min_range=.2,max_range=5.,voxel_size=.025, preserve_height=False):
-    p=np.asarray(points,dtype=float).reshape((-1,3));r=np.asarray(rotation,dtype=float);t=np.asarray(translation,dtype=float)
-    if r.shape!=(3,3) or t.shape!=(3,) or not np.isfinite(r).all() or not np.isfinite(t).all() or not np.allclose(r.T@r,np.eye(3),atol=1e-6) or abs(np.linalg.det(r)-1)>1e-6:
-        raise ValueError('invalid source-time rigid transform')
-    limits=[self_radius,min_height,max_height,min_range,max_range,voxel_size]
-    if not all(math.isfinite(v)for v in limits) or not(0<self_radius<.5 and 0<min_height<max_height and 0<=min_range<max_range and 0<voxel_size<=.05):
-        raise ValueError('invalid geometric filter bounds')
-    total=len(p);p=p[np.isfinite(p).all(axis=1)]
-    d=np.linalg.norm(p,axis=1);keep=(d>=min_range)&(d<=max_range);p=p[keep]
-    base=p@r.T+t;horizontal=np.linalg.norm(base[:,:2],axis=1)
-    keep=(base[:,2]>=min_height)&(base[:,2]<=max_height)&(horizontal>self_radius)
-    p=p[keep];base=base[keep];horizontal=horizontal[keep]
-    # Retain different heights when the costmap stores 3D voxels.
-    # The default 2D caller can still keep one return per horizontal cell.
-    coordinates = base if preserve_height else base[:,:2]
-    cells=np.floor(coordinates/voxel_size).astype(np.int64)
-    order=np.argsort(horizontal,kind='stable')
-    first=unique_first_rows(cells[order])
-    selected=order[first];p=p[selected]
-    return p,dict(input_points=total,height_and_self_filtered_points=len(base),output_points=len(p))
-

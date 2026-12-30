@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bridge Point-LIO's IMU pose and body cloud to the chassis odometry frame."""
+"""Bridge Point-LIO poses to chassis odometry and check raw MID360 coverage."""
 import argparse
 from nav44 import Link, Monitor
 from idle_axis import IdleAxis
@@ -20,13 +20,13 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from sensor_msgs.msg import Imu, JointState, PointCloud2
 from sensor_msgs_py import point_cloud2
-from std_msgs.msg import Bool, String, Header
+from std_msgs.msg import Bool, String
 from action_msgs.msg import GoalStatusArray
 from action_msgs.srv import CancelGoal
 from std_srvs.srv import SetBool
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 
-from geometry_filter import geometric_points
+from geometry_filter import FREE, HIT, WEAK_NEAR
 from gimbal_transform import YawHistory, imu_mount_at_yaw
 from gimbal_view import ActiveView, limited_planar_command
 
@@ -99,9 +99,6 @@ class Adapter(Node):
         self.rpy = np.radians(config['rpy_deg'])
         self.base_from_imu = rotation_rpy(*self.rpy)
         self.radius = float(config['robot_radius_m'])
-        self.obstacle_max_height = float(config.get('obstacle_max_height_m', 2.))
-        if not .06 < self.obstacle_max_height <= 2.:
-            raise ValueError('invalid obstacle height')
         if not np.isfinite([*self.mount, *self.rpy, self.radius]).all() or not 0 < self.radius < .5:
             raise ValueError('check measured mount and radius against filter bounds')
         if arm and config.get('mount_confirmed') is not True:
@@ -157,9 +154,7 @@ class Adapter(Node):
         self.view_poses = deque(maxlen=64)
         self.raw_vector = np.zeros(2)
         self.pose_queue = deque(maxlen=64)
-        self.cloud_queue = deque(maxlen=32)
-        self.last_pose_input = self.last_cloud_input = 0.
-        self.first_pose_stamp = None
+        self.last_pose_input = 0.
         self.tf = TransformBroadcaster(self)
         self.static_tf = StaticTransformBroadcaster(self)
         self.origin = None
@@ -172,8 +167,6 @@ class Adapter(Node):
         self.last_status = None
         self.ready_since = math.inf
         self.odom_pub = self.create_publisher(Odometry, '/rmul_demo/odometry', 10)
-        self.cloud_pub = self.create_publisher(PointCloud2, '/rmul_demo/obstacles', qos_profile_sensor_data)
-        self.clearing_pub = self.create_publisher(PointCloud2, '/rmul_demo/clearing_points', qos_profile_sensor_data)
         nav44=config['nav44']
         self.idle_axis = IdleAxis() if arm and nav44.get('supervised_idle_axis') is True else None
         if arm:
@@ -207,7 +200,7 @@ class Adapter(Node):
         self.manual_stop_pub.publish(Bool(data=self.manual_stop))
         suffix = '_deskewed' if lio_deskew else ''
         self.create_subscription(Odometry, '/rmul_demo/lio/aft_mapped_to_init'+suffix, self.on_pose, qos_profile_sensor_data)
-        self.create_subscription(PointCloud2, '/rmul_demo/lio/cloud_registered_body'+suffix, self.on_cloud, qos_profile_sensor_data)
+        self.create_subscription(PointCloud2, '/rmul_demo/ray_evidence', self.on_cloud, qos_profile_sensor_data)
         if evidence_required:
             self.create_subscription(String,'/rmul_demo/ray_evidence_status',self.on_evidence,10)
         self.create_subscription(Twist, '/rmul_demo/cmd_vel_nav', self.on_command, 1)
@@ -371,7 +364,6 @@ class Adapter(Node):
     def drain(self):
         if self.fault:
             self.pose_queue.clear()
-            self.cloud_queue.clear()
             return
         # A sensor sample may arrive just before its bracketing joint sample.
         while self.pose_queue:
@@ -387,26 +379,6 @@ class Adapter(Node):
                 break
             self.pose_queue.popleft()
             self.process_pose(msg, mount)
-            if self.fault:
-                return
-        while self.cloud_queue:
-            stamp, msg = self.cloud_queue[0]
-            if not self.fresh_stamp(stamp):
-                self.cloud_queue.popleft()
-                continue
-            if self.pose_stamp is None or self.pose_stamp + 1e-7 < stamp:
-                break
-            if stamp < self.first_pose_stamp - 1e-7 or self.pose_stamp - stamp > .20:
-                self.cloud_queue.popleft()
-                continue
-            mount = self.mount_at(stamp)
-            if mount is None:
-                if self.yaw_history.samples and self.yaw_history.samples[-1][0] >= stamp:
-                    self.cloud_queue.popleft()
-                    continue
-                break
-            self.cloud_queue.popleft()
-            self.process_cloud(msg, mount)
             if self.fault:
                 return
 
@@ -443,7 +415,6 @@ class Adapter(Node):
             if self.origin is None:
                 normal = rotation_rpy(0, 0, -yaw)
                 self.origin = (normal, base)
-                self.first_pose_stamp = ts
                 parent = 'gimbal_yaw' if self.dynamic_yaw else 'base_link'
                 offset = self.mount - self.yaw_pivot if self.dynamic_yaw else self.mount
                 self.static_tf.sendTransform([
@@ -488,64 +459,30 @@ class Adapter(Node):
             self.latch(str(exc))
 
     def on_cloud(self, msg):
+        # Evidence endpoints already include per-point yaw and odometry.
         ts = stamp_seconds(msg.header.stamp)
-        if self.fault or not self.fresh_stamp(ts) or ts <= self.last_cloud_input:
-            return
-        if msg.header.frame_id != 'body' or msg.width * msg.height == 0:
-            return
-        self.last_cloud_input = ts
-        if not self.dynamic_yaw:
-            self.process_cloud(msg, self.mount_at(ts))
-            return
-        self.cloud_queue.append((ts, msg))
-        self.drain()
-
-    def process_cloud(self, msg, mount):
-        if self.fault:
-            return
-        ts = stamp_seconds(msg.header.stamp)
-        if msg.header.frame_id != 'body' or not self.fresh_stamp(ts) or (self.cloud_stamp is not None and ts <= self.cloud_stamp):
-            return
-        if self.pose_stamp is None or abs(ts - self.pose_stamp) > .20 or msg.width * msg.height == 0:
+        if (self.fault or msg.header.frame_id != 'odom' or not self.fresh_stamp(ts)
+                or not msg.width * msg.height or self.pose_stamp is None
+                or abs(ts - self.pose_stamp) > .20
+                or (self.cloud_stamp is not None and ts <= self.cloud_stamp)):
             return
         try:
-            # Humble returns a structured array on recent sensor_msgs_py versions.
-            values = point_cloud2.read_points(msg, field_names=('x','y','z'), skip_nans=True)
+            fields = ('x', 'y', 'z', 'flags')
+            values = point_cloud2.read_points(msg, field_names=fields, skip_nans=True)
             if isinstance(values, np.ndarray) and values.dtype.names:
-                points = np.column_stack([values[name].reshape(-1) for name in ('x','y','z')])
+                data = np.column_stack([values[name].reshape(-1) for name in fields])
             else:
-                points = np.asarray(list(values)).reshape(-1, 3)
-            if len(points) == 0 or not np.isfinite(points).all(axis=1).any():
+                data = np.asarray(list(values)).reshape(-1, 4)
+            data = data[np.isfinite(data).all(axis=1)]
+            flags = data[:, 3].astype(np.uint8)
+            # No-return, protection and weak-only points cannot grant motion.
+            points = data[((flags & (HIT | FREE)) != 0) & ((flags & WEAK_NEAR) == 0), :3]
+            if not len(points):
                 return
-            sample = next((p for p in reversed(self.view_poses) if abs(p[0]-ts)<=1e-7), None)
-            if sample is None:
-                return
-            _, xy, heading, rotation, translation, _ = sample
-            base_rotation = rotation_rpy(0.,0.,heading)
-            filtered, counts = geometric_points(
-                points, rotation, translation, self_radius=self.radius,
-                min_height=.06, max_height=self.obstacle_max_height, min_range=.2, max_range=5.,
-                voxel_size=.025, preserve_height=True)
-            # Marking is already filtered in the real sensor frame. Transform
-            # with the measured source-time chassis and yaw pose before publishing.
-            world_points = (filtered @ rotation.T + translation) @ base_rotation.T + np.r_[xy,0.]
-            marking_header = Header(stamp=msg.header.stamp, frame_id='odom')
-            self.cloud_pub.publish(point_cloud2.create_cloud_xyz32(marking_header, world_points.astype(np.float32)))
-            header = Header(stamp=msg.header.stamp, frame_id='mid_imu')
-            # Preserve observed floor returns for costmap raytracing. The obstacle
-            # stream still contains only height-filtered endpoints.
-            finite = points[np.isfinite(points).all(axis=1)]
-            distance = np.linalg.norm(finite - self.scan_origin, axis=1)
-            base_points = finite @ rotation.T + translation
-            horizontal = np.linalg.norm(base_points[:, :2], axis=1)
-            clearing = finite[(distance >= .2) & (distance <= 5.) &
-                              (horizontal > self.radius) &
-                              (base_points[:, 2] >= -.10) & (base_points[:, 2] <= self.obstacle_max_height)]
-            self.clearing_pub.publish(point_cloud2.create_cloud_xyz32(
-                header, clearing.astype(np.float32)))
-            self.obstacle_diag = dict(counts, cloud_stamp=ts, clearing_points=len(clearing))
             if self.view is not None:
-                self.view.observe(ts,points,base_rotation,rotation,translation,self.radius,xy)
+                self.view.observe_odom(ts, points)
+            self.obstacle_diag = dict(cloud_stamp=ts, measured_points=len(points),
+                                      marking_points=int(np.count_nonzero(flags & HIT)))
             self.cloud_stamp = ts
             self.cloud_received = time.monotonic()
         except (ValueError, TypeError, AssertionError) as exc:

@@ -3,7 +3,12 @@ import math,yaml,numpy as np
 from gimbal_view import ActiveView,limited_planar_command,direction
 from single_mid_view_geometry import ground_probes_visible
 from near_obstacle_source import rotation_rpy
+from geometry_filter import inside_cylinder
 cfg=yaml.safe_load((Path(__file__).resolve().parent/"mount.yaml").read_text())
+# Self returns cannot contribute to motion coverage. Keep the space above
+# the CAD envelope and the gap between the shell and planning radius visible.
+points = np.array([[.25, 0., .46], [0., .29, .41], [.25, 0., .657]])
+assert inside_cylinder(points, cfg['self_cylinder']).tolist() == [True, False, False]
 v=ActiveView(cfg["view_control"])
 robot=np.zeros(3);base=np.eye(3)
 rotation=rotation_rpy(*np.radians(cfg["rpy_deg"]))
@@ -18,7 +23,7 @@ forward=np.array([math.cos(look),math.sin(look)])
 opposite=-forward
 def add(stamp):
     points=np.array([[r*forward[0]-side*forward[1],r*forward[1]+side*forward[0],0.] for r in (.6,.8,1.1,1.5) for side in (-.04,0.,.04)])
-    for k in ("raw","terrain"):v.coverage.add(k,stamp,points)
+    v.observe_odom(stamp,points)
 def tick(t,raw=forward,smooth=forward,out=forward,healthy=True):
     return v.tick(t,100+t,healthy,robot,0.,base,rotation,translation,0.,0.,raw,smooth,out)
 v.set_goals(["goal"])

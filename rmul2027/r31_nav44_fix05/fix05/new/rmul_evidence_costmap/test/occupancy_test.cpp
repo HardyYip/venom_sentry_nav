@@ -9,6 +9,15 @@ int main()
   Point target{.55,.025,.12}, origin{.025,.025,.12}, behind{1.1,.025,.12};
   Ray cone{target,origin,Hit|Near}, wall{behind,origin,Hit|Free};
   Key cell=map.key(target);
+  Parameters live=p;
+  live.transient_floor_seed=true;
+  Occupancy history(live);
+  assert(history.update({cone,cone},1000000000));
+  assert(!history.states().at(cell).occupied);
+  assert(history.update({cone},1500000000));
+  assert(!history.states().at(cell).occupied);
+  assert(history.update({cone},1600000000));
+  assert(history.states().at(cell).occupied);
   assert(map.update({cone},1000000000));
   assert(map.states().at(cell).occupied);
   // Same scan positive wins over crossing free rays.
@@ -66,6 +75,11 @@ int main()
   }
   for (int i=0;i<35;++i) {
     weak_near.update({close_absence},8000000000LL+i*100000000LL);
+  }
+  // Absence alone is insufficient. Supply actual background measurements.
+  assert(weak_near.states().at(cell).occupied);
+  for (int i=0;i<35;++i) {
+    weak_near.update({close_absence,wall},12000000000LL+i*100000000LL);
   }
   assert(!weak_near.states().at(cell).occupied);
   std::cout<<"PASS near immediate mark, hit veto, occlusion retention, free-ray clearing, duplicate rejection, reentry, rolling prune\n";

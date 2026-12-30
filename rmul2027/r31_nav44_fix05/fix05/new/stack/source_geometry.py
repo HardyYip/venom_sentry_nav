@@ -17,6 +17,7 @@ from sensor_msgs.msg import JointState,PointCloud2,PointField
 
 ROOT=Path(__file__).resolve().parent
 sys.path.insert(0,str(ROOT))
+from geometry_filter import inside_cylinder
 from near_obstacle_source import CADMask,NearGeometry,TimedHistory,rotate_z,stamp_ns
 
 mount=yaml.safe_load((ROOT/"mount.yaml").read_text())
@@ -165,20 +166,19 @@ def run(bag,out):
             points=points[valid];stamps=stamps[valid];pose=pose[valid];yaw=yaw[valid,0];distance=distance[valid]
             chassis,gimbal=geometry.link_coordinates(points,yaw)
             origin_chassis,origin_gimbal=geometry.link_coordinates(np.zeros_like(points),yaw)
-            own=geometry.mask.inside(chassis,"chassis")|geometry.mask.inside(gimbal,"gimbal_yaw")
+            own=inside_cylinder(chassis, mount["self_cylinder"])
             clutter=geometry.measured_gimbal_clutter(points,yaw)
-            good=(~own)&(~clutter)&(np.linalg.norm(chassis[:,:2],axis=1)>.30)&(chassis[:,2]>=-.10)&(chassis[:,2]<=geometry.max_height)
+            good=(~own)&(~clutter)&(chassis[:,2]>=-.10)&(chassis[:,2]<=geometry.max_height)
             stats["endpoint_filtered"]+=int((~good).sum())
             chassis=chassis[good];gimbal=gimbal[good];origin_chassis=origin_chassis[good];origin_gimbal=origin_gimbal[good]
             stamps=stamps[good];pose=pose[good];distance=distance[good]
             if not len(stamps):continue
-            # Check only the free portion of the ray, excluding the first 10 cm
-            # and the final 10 cm (the same configured Nav2 return margin).
+            # Use the same line-of-sight check as the live source.
             f=(.10/distance)[:,None]
             occluded=intersections(origin_chassis+(chassis-origin_chassis)*f,
-                                   chassis-(chassis-origin_chassis)*f,geometry.mask.layers["chassis"])
+                                   chassis,geometry.mask.layers["chassis"])
             occluded|=intersections(origin_gimbal+(gimbal-origin_gimbal)*f,
-                                    gimbal-(gimbal-origin_gimbal)*f,geometry.mask.layers["gimbal_yaw"])
+                                    gimbal,geometry.mask.layers["gimbal_yaw"])
             stats["self_occluded"]+=int(occluded.sum())
             free=~occluded
             if not np.any(free):continue

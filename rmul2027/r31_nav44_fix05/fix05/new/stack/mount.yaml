@@ -8,6 +8,9 @@ rpy_deg:
 - 59.56805488370133
 - 102.50460439816862
 robot_radius_m: 0.30
+# Outward-rounded CAD envelope in base_link, independent of planner footprint.
+# Chassis r=0.2707551, yaw r=0.2150414 with pivot z=0.16757592 m.
+self_cylinder: {radius_m: 0.271, min_z_m: -0.049, max_z_m: 0.568}
 yaw_feedback:
   enabled: true
   confirmed: true
