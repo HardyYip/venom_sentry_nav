@@ -71,9 +71,9 @@ params = {
 if args.predict:
     if not args.evidence:
         p.error('single MID prediction requires evidence')
-    # Bound lattice cost for the single-lidar 0.35 m/s configuration only.
+    # Bound lattice cost for the single-lidar low/medium-speed configuration.
     # Preserve trajectory resolution and all collision / braking critics.
-    if cap <= .35:
+    if cap <= 1.0:
         params['controller_server']['ros__parameters']['controller_frequency'] = 10.
         follow.update(vx_samples=15,vy_samples=15,continuous_progress=True)
     grid=params['planner_server']['ros__parameters']['GridBased']

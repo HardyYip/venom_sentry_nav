@@ -31,7 +31,7 @@ def rotate(x,y,a):
 
 
 def velocity(vx,vy,frame_in_base,seq,frame=FRAME_CHASSIS):
-    if not math.isfinite(vx+vy) or math.hypot(vx,vy)>.350001:
+    if not math.isfinite(vx+vy) or math.hypot(vx,vy)>.550001:
         raise ValueError('invalid or excessive planar speed')
     if frame not in (FRAME_CHASSIS, FRAME_RADAR):
         raise ValueError('unsupported velocity frame')

@@ -9,7 +9,7 @@ cfg=yaml.safe_load((Path(__file__).resolve().parent/"mount.yaml").read_text())
 # the CAD envelope and the gap between the shell and planning radius visible.
 points = np.array([[.25, 0., .46], [0., .29, .41], [.25, 0., .657]])
 assert inside_cylinder(points, cfg['self_cylinder']).tolist() == [True, False, False]
-v=ActiveView(cfg["view_control"])
+v=ActiveView({**cfg["view_control"], "gate_motion": True})
 robot=np.zeros(3);base=np.eye(3)
 rotation=rotation_rpy(*np.radians(cfg["rpy_deg"]))
 translation=np.array(cfg["translation_xyz_m"])
@@ -63,5 +63,24 @@ v.set_goals(["a","b"])
 assert tick(1.75)[1]=="multiple_goals"
 v.set_goals([])
 assert tick(1.80)[1]=="idle"
-print("PASS initial acquisition, observed final direction, unobserved tiny speed, safe ramp, health reset, reacquisition, stale evidence, multiple goals, idle")
+# Decoupled lookahead mode (gate_motion=False): smoothly tracks upcoming path
+# turns with deadband, never blocks healthy motion, still fails closed on unhealthy/idle.
+d = ActiveView({**cfg["view_control"], "gate_motion": False})
+d.set_goals(["goal"])
+right = np.array([forward[1], -forward[0]])
+turn_pts = np.array([forward * r for r in np.linspace(0., .9, 10)] +
+                    [forward * .9 + right * r for r in np.linspace(.1, 1.5, 15)])
+d.set_plan(100., 0., turn_pts)
+ok, rsn, cmd = d.tick(0., 100., True, robot, 0., base, rotation, translation, 0., 0., opposite*.2, opposite*.2, opposite*.2)
+assert ok and rsn == "ready" and cmd is not None
+assert d.output_permitted(look + math.pi, 100., robot, base, rotation, translation)
+# Tiny heading noise within deadband must not move gaze target.
+first_target = d.policy.target
+d.set_plan(100.05, .05, np.array([robot[:2], np.array([math.cos(first_target + .03), math.sin(first_target + .03)]) * 2.]))
+d.tick(.05, 100.05, True, robot, 0., base, rotation, translation, 0., 0., forward*.2, forward*.2, forward*.2)
+assert d.policy.target == first_target
+assert not d.tick(.10, 100.10, False, robot, 0., base, rotation, translation, 0., 0., forward*.2, forward*.2, forward*.2)[0]
+d.set_goals([])
+assert d.tick(.15, 100.15, True, robot, 0., base, rotation, translation, 0., 0., forward*.2, forward*.2, forward*.2)[1] == "idle"
+print("PASS initial acquisition, observed final direction, unobserved tiny speed, safe ramp, health reset, reacquisition, stale evidence, multiple goals, idle, decoupled lookahead")
 

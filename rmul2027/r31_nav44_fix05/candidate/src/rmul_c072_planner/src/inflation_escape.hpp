@@ -19,8 +19,8 @@ struct Point
 // Conservative circle enclosing the 0.58 m by 0.50 m chassis and 2 cm padding.
 inline constexpr double padded_radius_m = 0.4111;
 inline constexpr double normal_clearance_m = 0.32;
-inline constexpr double escape_end_clearance_m = 0.36;
-inline constexpr double max_escape_m = 0.85;
+inline constexpr double escape_end_clearance_m = 0.34;
+inline constexpr double max_escape_m = 1.20;
 inline constexpr double escape_speed_mps = 0.60;
 
 inline Point along(Point from, double angle, double distance)
@@ -101,7 +101,7 @@ inline std::optional<Point> find(
 {
   const double step = grid.getResolution() / 2.0;
   const double query_limit = std::max(escape_end_clearance_m, radius + 0.05);
-  const double floor_radius = std::min(radius, 0.20);
+  const double floor_radius = std::min(radius, 0.12);
   const double initial = clearance(grid, start, query_limit);
   if (initial <= floor_radius) {
     return std::nullopt;
@@ -116,8 +116,7 @@ inline std::optional<Point> find(
     for (double d = step; d <= max_escape_m; d += step) {
       const auto pt = along(start, angle, d);
       const auto next = clearance(grid, pt, query_limit);
-      const double min_growth = previous <= radius ? 0.005 : -1.e-6;
-      if (next <= floor_radius || next < previous + min_growth) {
+      if (next <= floor_radius || next + 1.e-6 < previous) {
         break;
       }
       if (next >= escape_end_clearance_m && !inscribed(grid, pt)) {

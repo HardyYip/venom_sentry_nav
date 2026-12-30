@@ -31,8 +31,15 @@ imu_health:
 view_control:
   enabled: true
   confirmed: true
+  gate_motion: false
   observation_timeout_s: null
-  slew_rad_s: 1.2
+  slew_rad_s: 2.0
+  observation_s: 0.20
+  minimum_frames: 2
+  align_gyro_rad_s: 0.35
+  stable_heading_s: 0.15
+  turn_lookahead_m: 1.35
+  gaze_deadband_rad: 0.10
   imu_from_scan_translation_m:
   - -0.011
   - -0.02329
