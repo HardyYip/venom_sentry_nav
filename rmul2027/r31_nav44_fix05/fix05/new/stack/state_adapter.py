@@ -20,7 +20,7 @@ from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import qos_profile_sensor_data, QoSProfile, DurabilityPolicy, ReliabilityPolicy
 from sensor_msgs.msg import Imu, JointState, PointCloud2
 from sensor_msgs_py import point_cloud2
-from std_msgs.msg import Bool, String
+from std_msgs.msg import Bool, Float32, String
 from action_msgs.msg import GoalStatusArray
 from action_msgs.srv import CancelGoal
 from std_srvs.srv import SetBool
@@ -136,6 +136,7 @@ class Adapter(Node):
         self.imu_gyro = math.inf
         self.external_stop = False
         self.recovery_stop = False
+        self.scan_spin_rad_s = 0.0
         self.manual_stop = bool(arm)
         self.manual_stop_since = time.monotonic() if self.manual_stop else None
         self.chassis_coast = False
@@ -224,6 +225,7 @@ class Adapter(Node):
             self.create_subscription(Imu, self.imu_topic, self.on_imu, qos_profile_sensor_data)
         self.create_subscription(Bool, '/safety_stop', self.on_external_stop, 10)
         self.create_subscription(Bool, '/recovery/stop', self.on_recovery_stop, 10)
+        self.create_subscription(Float32, '/rmul_demo/scan_spin_rad_s', self.on_scan_spin, 10)
         if self.view is not None:
             if view.get('track_gaze',False):
                 from rmul_c072_planner.msg import ObservedObstacles
@@ -267,7 +269,8 @@ class Adapter(Node):
                     added = True
                 if self.idle_axis is not None:
                     stopped = self.manual_stop or self.external_stop or self.recovery_stop or bool(self.fault)
-                    mode = 'locked' if stopped else ('tracking' if self.active_goal_ids else 'idle')
+                    spinning = abs(self.scan_spin_rad_s) > 1e-3
+                    mode = 'locked' if stopped else ('tracking' if (self.active_goal_ids or spinning) else 'idle')
                     self.idle_axis.observe(stamp*1e-9, value, mode)
                 last_pub = (stamp, value, velocity)
             if added:
@@ -311,6 +314,16 @@ class Adapter(Node):
     def on_recovery_stop(self,msg):
         self.recovery_stop = msg.data
 
+    def on_scan_spin(self,msg):
+        val = float(msg.data)
+        if not math.isfinite(val):
+            return
+        val = float(np.clip(val, -4.0, 4.0))
+        if abs(val) < 0.05:
+            val = 0.0
+        self.scan_spin_rad_s = val
+        self.get_logger().info(f'scan_spin_rad_s set to {val:.2f} rad/s')
+
     def on_goals(self,msg):
         self.active_goal_ids = [bytes(x.goal_info.goal_id.uuid).hex() for x in msg.status_list if x.status in (1,2,3)]
         if self.view is not None:
@@ -330,6 +343,7 @@ class Adapter(Node):
     def on_manual_stop(self,request,response):
         if request.data:
             self.manual_stop=True
+            self.scan_spin_rad_s=0.0
             self.manual_stop_since=time.monotonic()
             self.chassis_coast=False
             self.last_output=np.zeros(2)
@@ -601,6 +615,12 @@ class Adapter(Node):
                         and not self.recovery_stop and not self.fault
                         and not np.any(raw) and not np.any(smooth) and not np.any(self.last_output)):
                     target=self.idle_axis.correction(stamp,yaw,healthy)
+            if abs(self.scan_spin_rad_s) > 1e-3:
+                if (healthy and not self.manual_stop and not self.external_stop
+                        and not self.recovery_stop and not self.fault):
+                    target = yaw + float(np.clip(self.scan_spin_rad_s / 5.0, -.80, .80))
+                else:
+                    target = None
             if target is not None and healthy:
                 try:
                     decoded=self.cmd_pub.aim(target)
@@ -612,7 +632,8 @@ class Adapter(Node):
                         self.gimbal_pub.publish(cmd)
                 except (OSError,ValueError) as e:
                     self.fault=status='nav44_observation_failed: '+str(e)
-            view_diagnostic = json.dumps(dict(self.view.last_diag, marking=self.obstacle_diag),
+            view_diagnostic = json.dumps(dict(self.view.last_diag, marking=self.obstacle_diag,
+                                              scan_spin_rad_s=self.scan_spin_rad_s),
                                          separators=(',', ':'))
             self.view_pub.publish(String(data=view_diagnostic))
             if self.view.active_id and now - self.last_view_log >= 1.:
