@@ -111,6 +111,9 @@ class Adapter(Node):
         self.yaw_pivot = np.array(feedback.get('pivot_xyz_m', [0., 0., 0.]), dtype=float)
         self.yaw_zero = float(feedback.get('encoder_zero_rad', 0.))
         self.yaw_sign = float(feedback.get('encoder_sign', 1.))
+        self.yaw_time_offset = float(feedback.get('time_offset_s', 0.))
+        if not math.isfinite(self.yaw_time_offset) or abs(self.yaw_time_offset) > .25:
+            raise ValueError('invalid big-yaw time_offset_s')
         if self.dynamic_yaw:
             if self.yaw_pivot.shape != (3,) or not np.isfinite(self.yaw_pivot).all():
                 raise ValueError('invalid yaw pivot')
@@ -253,9 +256,11 @@ class Adapter(Node):
                     return
                 samples = [(*sample, None, None)]
             added = False
+            last_pub = None
             for stamp, value, velocity, _ in samples:
                 if self.nrfb:
-                    # NRFB is calibrated. Keep every CAN stamp for both consumers.
+                    # NRFB is calibrated. Feed every 200 Hz CAN sample to YawHistory,
+                    # and publish only the newest sample at 50 Hz on /joint_states.
                     if (self.fault or not self.fresh_stamp(stamp*1e-9, self.yaw_history.timeout)
                             or not self.yaw_history.add(stamp*1e-9, value, now)):
                         continue
@@ -264,6 +269,11 @@ class Adapter(Node):
                     stopped = self.manual_stop or self.external_stop or self.recovery_stop or bool(self.fault)
                     mode = 'locked' if stopped else ('tracking' if self.active_goal_ids else 'idle')
                     self.idle_axis.observe(stamp*1e-9, value, mode)
+                last_pub = (stamp, value, velocity)
+            if added:
+                self.drain()
+            if last_pub is not None:
+                stamp, value, velocity = last_pub
                 msg = JointState()
                 msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(stamp, 10**9)
                 msg.name = [self.yaw_joint]
@@ -271,14 +281,12 @@ class Adapter(Node):
                 if velocity is not None:
                     msg.velocity = [velocity]
                 self.feedback_pub.publish(msg)
-            if added:
-                self.drain()
         except RuntimeError as e:
             self.fault=str(e)
         except (OSError,KeyError,ValueError,TypeError,OverflowError):
             return  # no synthetic samples; existing freshness checks inhibit motion
 
-    def fresh_stamp(self, stamp, max_age=.35):
+    def fresh_stamp(self, stamp, max_age=.50):
         age = self.get_clock().now().nanoseconds * 1e-9 - stamp
         return -.1 <= age <= max_age and stamp > 0
 
@@ -388,7 +396,7 @@ class Adapter(Node):
     def mount_at(self, stamp):
         if not self.dynamic_yaw:
             return self.base_from_imu, self.mount, 0.
-        yaw = self.yaw_history.at(stamp)
+        yaw = self.yaw_history.at(stamp + self.yaw_time_offset)
         if yaw is None:
             return None
         rotation, translation = imu_mount_at_yaw(
@@ -407,7 +415,7 @@ class Adapter(Node):
                 continue
             mount = self.mount_at(stamp)
             if mount is None:
-                if self.yaw_history.samples and self.yaw_history.samples[-1][0] >= stamp:
+                if self.yaw_history.samples and self.yaw_history.samples[-1][0] >= stamp + self.yaw_time_offset:
                     self.pose_queue.popleft()
                     continue
                 break
@@ -473,8 +481,10 @@ class Adapter(Node):
                 old_t, old_xy, old_heading = self.previous
                 dt = ts - old_t
                 delta = xy - old_xy
-                if np.linalg.norm(delta) > .20 or abs(math.atan2(math.sin(heading-old_heading), math.cos(heading-old_heading))) > .35:
-                    raise ValueError('odometry discontinuity, restart after checking localization')
+                dxy = float(np.linalg.norm(delta))
+                dyaw = abs(math.atan2(math.sin(heading-old_heading), math.cos(heading-old_heading)))
+                if dxy > .20 or dyaw > .35:
+                    raise ValueError(f'odometry discontinuity (dxy={dxy:.3f}m dyaw={math.degrees(dyaw):.1f}deg dt={dt:.3f}s), restart after checking localization')
                 if .01 <= dt <= .5:
                     body_speed = (rotation_rpy(0, 0, -heading) @ np.r_[delta/dt, 0.])[:2]
                     odom.twist.twist.linear.x, odom.twist.twist.linear.y = map(float, body_speed)
@@ -497,7 +507,7 @@ class Adapter(Node):
         ts = stamp_seconds(msg.header.stamp)
         if (self.fault or msg.header.frame_id != 'odom' or not self.fresh_stamp(ts)
                 or not msg.width * msg.height or self.pose_stamp is None
-                or abs(ts - self.pose_stamp) > .20
+                or abs(ts - self.pose_stamp) > .40
                 or (self.cloud_stamp is not None and ts <= self.cloud_stamp)):
             return
         try:
@@ -544,13 +554,13 @@ class Adapter(Node):
                     now-self.imu_received > self.imu_timeout or
                     not self.fresh_stamp(self.imu_stamp,self.imu_timeout)):
                 status = 'primary_imu_stale'
-            elif (self.pose_stamp is None or now - self.pose_received > .35 or
+            elif (self.pose_stamp is None or now - self.pose_received > .50 or
                 not self.fresh_stamp(self.pose_stamp)):
                 status = 'odometry_stale'
-            elif (self.cloud_stamp is None or now - self.cloud_received > .35 or
+            elif (self.cloud_stamp is None or now - self.cloud_received > .50 or
                   not self.fresh_stamp(self.cloud_stamp)):
                 status = 'obstacle_cloud_stale'
-            elif self.evidence_required and (self.evidence_stamp is None or now-self.evidence_received>.35 or not self.fresh_stamp(self.evidence_stamp)):
+            elif self.evidence_required and (self.evidence_stamp is None or now-self.evidence_received>.50 or not self.fresh_stamp(self.evidence_stamp)):
                 status = 'ray_evidence_stale'
         if self.external_stop or self.recovery_stop:
             status='external_or_recovery_stop'

@@ -54,7 +54,8 @@ nav44:
   runtime_json: null
   feedback_source: nero_ipc_nrfb
   velocity_frame: chassis
-  chassis_yaw_in_base_rad: 0.0
+  # R31 base_link (+102.50 deg) and Nero chassis (-77.50 deg) differ by pi (180 deg).
+  chassis_yaw_in_base_rad: 3.141592653589793
   # Radar mounting angle is used for gaze and the optional radar velocity frame.
   radar_in_base_at_joint_zero_rad: 1.7890428135897931
   calibration_verified: false

@@ -26,7 +26,7 @@ from geometry_filter import (unique_first_rows, inside_cylinder, HIT, FREE, NEAR
                              PROTECT, NO_RETURN, WEAK_NEAR, UPPER_RETURN)
 from weak_signature import recurring
 
-MAX_AGE = 350_000_000
+MAX_AGE = 500_000_000
 MAX_TAIL_NS = 5_000_000
 CYLINDER = mount["self_cylinder"]
 
@@ -174,7 +174,7 @@ def evidence(scan,stamps,high,near,poses,yaws):
     clearable = high & external & (distance > .25)
     ray_valid = clearable & (chassis[:,2] >= -.10) & (chassis[:,2] <= geometry.max_height)
     upper = clearable & (chassis[:,2] > geometry.max_height)
-    upper &= (chassis[:,2] - origin_chassis[:,2]) > .25*distance
+    upper &= (chassis[:,2] - origin_chassis[:,2]) > 0.
     flags = FREE * ray_valid.astype(np.uint8)
     far_mark = (near == 0) & external & height & (distance > .60)
     flags[far_mark | near_mark] |= HIT

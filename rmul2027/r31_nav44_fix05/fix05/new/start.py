@@ -28,13 +28,16 @@ cfg['nav44'].update(
  calibration_verified=True,
  monitor_timing_verified=True,
 )
+cfg.setdefault('yaw_feedback',{})['time_offset_s']=float(os.environ.get('RMUL_YAW_TIME_OFFSET_S','0.0'))
 Path('mount-live.yaml').write_text(yaml.safe_dump(cfg))
+sp.run(['python3',str(w/'stack/make_nav_params.py'),'--predict','--evidence','--mount',str(w/'mount-live.yaml'),str(w/'nav07.base.yaml')],check=True)
+sp.run(['python3',str(w/'stack/make_c072_recovery_candidate.py'),str(w/'nav07.base.yaml'),str(w/'nav07.yaml'),str(w/'stack/navigate_evidence_recovery.xml'),'--stationary-braking-bound'],check=True)
 try:
  for name,prefix in [('driver','"$D"'),('lio','"$L"')]:
   line=next(l for l in Path('../sensors.sh').read_text().splitlines() if l.startswith('timeout ') and prefix in l)
   args=shlex.split(os.path.expandvars(line[line.index(prefix):].split(' >')[0]))
-  # Leave the existing sensor timing/deskew configuration intact by default.
-  if name=='lio' and os.environ.get('RMUL_LIO_ESTIMATOR')=='1':
+  # Default to Point-LIO estimator deskew to avoid imu_endpoint tail-gap scan skips.
+  if name=='lio' and os.environ.get('RMUL_LIO_ESTIMATOR','1')=='1':
    key='publish.deskew_method:='
    if not any(a.startswith(key) for a in args):
     raise RuntimeError('missing Point-LIO deskew parameter in sensors.sh')
@@ -53,7 +56,7 @@ try:
  start('adapter',['python3','-Bu','state_adapter.py','--arm','--lio-deskew','--evidence-required','--mount',str(w/'mount-live.yaml')],w/'stack')
  pause(4)
  assert 'manual_stop' in Path('adapter.log').read_text()
- start('nav',['ros2','launch',str(w/'stack/navigation_c072_recovery.launch.py'),'params:='+str(w.parent/'candidate/nav44.yaml'),'evidence_source:=evidence_source.py'])
+ start('nav',['ros2','launch',str(w/'stack/navigation_c072_recovery.launch.py'),'params:='+str(w/'nav07.yaml'),'evidence_source:=evidence_source.py'])
  while True:pause(2)
 finally:
  # Stop only processes created in this session. Signal all immediately
