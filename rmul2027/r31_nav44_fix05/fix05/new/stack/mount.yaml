@@ -52,8 +52,10 @@ obstacle_max_height_m: 0.85
 nav44:
   socket: /tmp/nero_cmd_vel.sock
   runtime_json: null
-  # R31 chassis convention was (-vx, -vy). Compensate in the frame once.
-  # Nero #44 rotates by joint - 1.35254984. Do not invert again.
+  feedback_source: nero_ipc_nrfb
+  velocity_frame: chassis
+  chassis_yaw_in_base_rad: 0.0
+  # Radar mounting angle is used for gaze and the optional radar velocity frame.
   radar_in_base_at_joint_zero_rad: 1.7890428135897931
   calibration_verified: false
   monitor_timing_verified: false

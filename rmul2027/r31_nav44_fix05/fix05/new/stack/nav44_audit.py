@@ -25,7 +25,8 @@ def geometry(mount,nero):
     return dict(nero_offset_rad=offset,cad_yaw_deg=math.degrees(cad),
         difference_deg=math.degrees(shift),big_axis_zero=feedback['big']['zero_rad'],
         big_axis_direction=feedback['big']['direction'],
-        nero_default_frame=ipc.get('cmd_vel_frame'),packet_frame='radar',
+        nero_default_frame=ipc.get('cmd_vel_frame'),packet_frame=mount['nav44'].get('velocity_frame','chassis'),
+        feedback_source=mount['nav44'].get('feedback_source','monitor'),
         offset_confirmed=mount['nav44']['calibration_verified'],
         navigation_offset_rad=chosen,legacy_xy_residual_deg=math.degrees(residual),
         cad_residual_deg=math.degrees(wrap(chosen-cad)))
@@ -57,7 +58,7 @@ def main():
             except (OSError,ValueError,KeyError,TypeError,OverflowError):
                 errors+=1
             time.sleep(.01)
-        result.update(feedback=stats(samples),read_errors=errors)
+        result.update(monitor_feedback=stats(samples),read_errors=errors)
     print(json.dumps(result,indent=2,allow_nan=False))
     if args.runtime and (len(samples)<2 or max(b-a for a,b in zip(samples,samples[1:]))>150000000):
         raise SystemExit(2)

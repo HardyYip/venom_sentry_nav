@@ -1,0 +1,136 @@
+{
+  "configById": {
+    "3D!fix07": {
+      "cameraState": {
+        "distance": 4.5,
+        "perspective": true,
+        "phi": 52,
+        "target": [0, 0, 0],
+        "targetOffset": [0, 0, 0],
+        "targetOrientation": [0, 0, 0, 1],
+        "thetaOffset": 45,
+        "fovy": 45,
+        "near": 0.01,
+        "far": 5000
+      },
+      "followMode": "follow-position",
+      "followTf": "odom",
+      "scene": {
+        "enableStats": false,
+        "transforms": {
+          "showLabel": false,
+          "editable": false,
+          "axisScale": 0.35,
+          "lineWidth": 2
+        }
+      },
+      "transforms": {},
+      "topics": {
+        "/local_costmap/costmap": {
+          "visible": true,
+          "colorMode": "costmap",
+          "alpha": 0.7,
+          "frameLocked": false
+        },
+        "/global_costmap/costmap": {
+          "visible": false,
+          "colorMode": "costmap",
+          "alpha": 0.35,
+          "frameLocked": false
+        },
+        "/local_costmap/published_footprint": {
+          "visible": true,
+          "color": "#00e5ffff",
+          "lineWidth": 0.02
+        },
+        "/rmul_demo/near_obstacles": {
+          "visible": true,
+          "colorField": "z",
+          "colorMode": "flat",
+          "flatColor": "#ff1744ff",
+          "pointSize": 10,
+          "pointShape": "circle"
+        },
+        "/rmul_demo/ray_evidence": {
+          "visible": true,
+          "colorField": "flags",
+          "colorMode": "colormap",
+          "colorMap": "turbo",
+          "minValue": 1,
+          "maxValue": 64,
+          "pointSize": 5,
+          "pointShape": "circle"
+        },
+        "/rmul_demo/obstacles": {
+          "visible": true,
+          "colorMode": "flat",
+          "flatColor": "#ffab00cc",
+          "pointSize": 4,
+          "pointShape": "circle"
+        },
+        "/rmul_demo/lio/cloud_registered": {
+          "visible": false,
+          "colorMode": "flat",
+          "flatColor": "#90a4ae66",
+          "pointSize": 2,
+          "pointShape": "circle"
+        }
+      },
+      "layers": {
+        "grid": {
+          "visible": true,
+          "drawBehind": false,
+          "frameLocked": true,
+          "label": "Grid",
+          "instanceId": "grid",
+          "layerId": "foxglove.Grid",
+          "size": 10,
+          "divisions": 20,
+          "lineWidth": 1,
+          "color": "#455a6488",
+          "position": [0, 0, 0],
+          "rotation": [0, 0, 0]
+        }
+      },
+      "publish": {
+        "type": "point",
+        "poseTopic": "/goal_pose",
+        "pointTopic": "/clicked_point",
+        "poseEstimateTopic": "/initialpose",
+        "poseEstimateXDeviation": 0.5,
+        "poseEstimateYDeviation": 0.5,
+        "poseEstimateThetaDeviation": 0.26179939
+      }
+    },
+    "RawMessages!near": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/rmul_demo/near_obstacle_status"
+    },
+    "RawMessages!evidence": {
+      "diffEnabled": false,
+      "diffMethod": "custom",
+      "diffTopicPath": "",
+      "showFullMessageForDiff": false,
+      "topicPath": "/rmul_demo/ray_evidence_status"
+    }
+  },
+  "globalVariables": {},
+  "userNodes": {},
+  "playbackConfig": {
+    "speed": 1
+  },
+  "layout": {
+    "first": "3D!fix07",
+    "second": {
+      "first": "RawMessages!near",
+      "second": "RawMessages!evidence",
+      "direction": "column",
+      "splitPercentage": 45
+    },
+    "direction": "row",
+    "splitPercentage": 70
+  }
+}

@@ -1,5 +1,5 @@
 from pathlib import Path
-import time,os,signal,subprocess as sp,sys,shlex,json,yaml
+import time,os,signal,subprocess as sp,shlex,json,yaml
 w=Path.cwd();home=Path.home(); jobs=[]
 def shutdown(*args):raise SystemExit
 signal.signal(signal.SIGTERM,shutdown)
@@ -15,17 +15,30 @@ def pause(t):
  end=time.monotonic()+t
  while time.monotonic()<end:check();time.sleep(.2)
 assert not sp.run(['pgrep','-x','Nero|livox_ros_drive|pointlio_mappin|controller_serv|bt_navigator']).returncode==0
-assert sp.check_output(['git','-C',home/'Nero','rev-parse','--short','HEAD']).strip()==b'5b5ef3c'
-src=yaml.safe_load((home/'Nero/config/sentry.yaml').read_text())
+nero_dir=Path(os.environ.get('NERO_RELEASE_DIR', str(home/'nero-monitor/releases/chassis-fb-trial')))
+src=yaml.safe_load((nero_dir/'config/sentry.yaml').read_text())
 fb=src['sentry_gimbal_feedback'];big=fb['big']
 assert (fb['radar_yaw_offset_rad'],big['zero_rad'],big['direction'],big['position_max_rad'],big['can']['id'])==(-1.35254984,.129510948,1,12.5,36)
+assert src['ipc']['cmd_vel_frame']=='chassis'
 cfg=yaml.safe_load(Path('stack/mount.yaml').read_text())
-cfg['nav44'].update(supervised_idle_axis=True,feedback_source='can1_dm4310_024',runtime_json=str(w/'monitor/runtime.json'),socket=str(w/'nav.sock'),calibration_verified=True,monitor_timing_verified=True)
+cfg['nav44'].update(
+ supervised_idle_axis=True,
+ runtime_json=str(w/'monitor/runtime.json'),
+ socket=str(w/'nav.sock'),
+ calibration_verified=True,
+ monitor_timing_verified=True,
+)
 Path('mount-live.yaml').write_text(yaml.safe_dump(cfg))
 try:
  for name,prefix in [('driver','"$D"'),('lio','"$L"')]:
   line=next(l for l in Path('../sensors.sh').read_text().splitlines() if l.startswith('timeout ') and prefix in l)
   args=shlex.split(os.path.expandvars(line[line.index(prefix):].split(' >')[0]))
+  # Leave the existing sensor timing/deskew configuration intact by default.
+  if name=='lio' and os.environ.get('RMUL_LIO_ESTIMATOR')=='1':
+   key='publish.deskew_method:='
+   if not any(a.startswith(key) for a in args):
+    raise RuntimeError('missing Point-LIO deskew parameter in sensors.sh')
+   args=[key+'estimator' if a.startswith(key) else a for a in args]
   start(name,args);pause(5 if name=='driver' else 15)
  script=home/'rmul-single-mid-20261218/releases/r28-view-0laAcA/r31/stack/check_lio_static.py'
  r=sp.check_output(['python3',script,'--seconds','4'],timeout=20)
@@ -33,7 +46,7 @@ try:
  pose=json.loads(r)['stationary_pose'];print(pose,flush=True)
  assert pose['max_translation_from_first_m']<.08 and pose['max_rotation_from_first_deg']<5
  check()
- start('nero',['./build/Nero','--config','config/sentry.yaml','--monitor-dir',str(w/'monitor'),'--ipc-socket',str(w/'nav.sock')],home/'Nero')
+ start('nero',['./build/Nero','--config','config/sentry.yaml','--monitor-dir',str(w/'monitor'),'--ipc-socket',str(w/'nav.sock')],nero_dir)
  pause(3)
  m=json.loads(Path('monitor/runtime.json').read_text())
  assert m['ipc_running'] and m['control_enabled'] and not m['mock_can'] and not any(m['target_chassis_'+k] for k in ('vx','vy','wz'))

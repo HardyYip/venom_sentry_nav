@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bridge Point-LIO poses to chassis odometry and check raw MID360 coverage."""
 import argparse
-from nav44 import Link, Monitor
+from nav44 import FRAME_CHASSIS, FRAME_RADAR, Link, Monitor
 from idle_axis import IdleAxis
 import json
 from collections import deque
@@ -168,6 +168,13 @@ class Adapter(Node):
         self.ready_since = math.inf
         self.odom_pub = self.create_publisher(Odometry, '/rmul_demo/odometry', 10)
         nav44=config['nav44']
+        frame = {'chassis': FRAME_CHASSIS, 'radar': FRAME_RADAR}[nav44.get('velocity_frame','chassis')]
+        source = nav44.get('feedback_source', 'monitor')
+        if source not in ('monitor', 'can1_dm4310_024', 'nero_ipc_nrfb'):
+            raise ValueError('unknown big yaw feedback source')
+        self.nrfb = arm and source == 'nero_ipc_nrfb'
+        self.monitor_ok = not self.nrfb
+        self.last_monitor_check = -math.inf
         self.idle_axis = IdleAxis() if arm and nav44.get('supervised_idle_axis') is True else None
         if arm:
             if not (nav44.get('calibration_verified') is True and
@@ -181,16 +188,19 @@ class Adapter(Node):
             if not nav44.get('socket') or not nav44.get('runtime_json'):
                 raise ValueError('missing Nero socket or runtime path')
             self.monitor=Monitor(nav44['runtime_json'])
-            if nav44.get('feedback_source')=='can1_dm4310_024':
+            if source=='can1_dm4310_024':
                 from axis44 import Axis44
                 self.monitor=Axis44(self.monitor)
             self.feedback_pub=self.create_publisher(JointState,self.yaw_topic,qos_profile_sensor_data)
             self.create_timer(.02,self.read_big_axis)
         else:
             self.preview_pub=self.create_publisher(Twist,'/rmul_demo/cmd_vel_preview',1)
-        # Preview and hardware encode exactly the same radar frame.
-        offset=float(nav44['radar_in_base_at_joint_zero_rad'])
-        self.cmd_pub=Link(self,offset,nav44['socket'] if arm else None)
+        self.cmd_pub = Link(self, float(nav44['radar_in_base_at_joint_zero_rad']),
+                            nav44['socket'] if arm else None,
+                            float(nav44.get('chassis_yaw_in_base_rad', 0.)), frame,
+                            feedback=self.nrfb)
+        if self.nrfb:
+            self.cmd_pub.subscribe_feedback(force=True)
         self.status_pub = self.create_publisher(String, '/rmul_demo/status', 10)
         latch_qos = QoSProfile(depth=1,reliability=ReliabilityPolicy.RELIABLE,
                                durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -205,7 +215,7 @@ class Adapter(Node):
             self.create_subscription(String,'/rmul_demo/ray_evidence_status',self.on_evidence,10)
         self.create_subscription(Twist, '/rmul_demo/cmd_vel_nav', self.on_command, 1)
         self.create_subscription(Twist, '/rmul_demo/cmd_vel_raw', self.on_raw, 1)
-        if self.dynamic_yaw:
+        if self.dynamic_yaw and not self.nrfb:
             self.create_subscription(JointState, self.yaw_topic, self.on_joint, qos_profile_sensor_data)
         if self.imu_required:
             self.create_subscription(Imu, self.imu_topic, self.on_imu, qos_profile_sensor_data)
@@ -227,18 +237,42 @@ class Adapter(Node):
         try:
             if self.count_publishers(self.yaw_topic)>1:
                 raise RuntimeError('duplicate joint feedback')
-            sample=self.monitor.read(self.get_clock().now().nanoseconds)
-            if sample is None:return
-            stamp,value=sample
-            if self.idle_axis is not None:
-                stopped=self.manual_stop or self.external_stop or self.recovery_stop or bool(self.fault)
-                mode='locked' if stopped else ('tracking' if self.active_goal_ids else 'idle')
-                self.idle_axis.observe(stamp*1e-9,value,mode)
-            msg=JointState()
-            msg.header.stamp.sec,msg.header.stamp.nanosec=divmod(stamp,10**9)
-            msg.name=[self.yaw_joint]
-            msg.position=[value]
-            self.feedback_pub.publish(msg)
+            now_ns = self.get_clock().now().nanoseconds
+            if self.nrfb:
+                samples = self.cmd_pub.drain_feedback(now_ns)
+                now = time.monotonic()
+                if now - self.last_monitor_check >= .1:
+                    self.last_monitor_check = now
+                    self.monitor_ok = False
+                    self.monitor_ok = self.monitor.check_health(now_ns)
+                if not self.monitor_ok:
+                    return
+            else:
+                sample = self.monitor.read(now_ns)
+                if sample is None:
+                    return
+                samples = [(*sample, None, None)]
+            added = False
+            for stamp, value, velocity, _ in samples:
+                if self.nrfb:
+                    # NRFB is calibrated. Keep every CAN stamp for both consumers.
+                    if (self.fault or not self.fresh_stamp(stamp*1e-9, self.yaw_history.timeout)
+                            or not self.yaw_history.add(stamp*1e-9, value, now)):
+                        continue
+                    added = True
+                if self.idle_axis is not None:
+                    stopped = self.manual_stop or self.external_stop or self.recovery_stop or bool(self.fault)
+                    mode = 'locked' if stopped else ('tracking' if self.active_goal_ids else 'idle')
+                    self.idle_axis.observe(stamp*1e-9, value, mode)
+                msg = JointState()
+                msg.header.stamp.sec, msg.header.stamp.nanosec = divmod(stamp, 10**9)
+                msg.name = [self.yaw_joint]
+                msg.position = [value]
+                if velocity is not None:
+                    msg.velocity = [velocity]
+                self.feedback_pub.publish(msg)
+            if added:
+                self.drain()
         except RuntimeError as e:
             self.fault=str(e)
         except (OSError,KeyError,ValueError,TypeError,OverflowError):
@@ -501,7 +535,9 @@ class Adapter(Node):
         now = time.monotonic()
         status = self.fault or 'ready'
         if not self.fault:
-            if self.dynamic_yaw and not self.yaw_history.healthy(
+            if not self.monitor_ok:
+                status = 'nero_monitor_unhealthy'
+            elif self.dynamic_yaw and not self.yaw_history.healthy(
                     self.get_clock().now().nanoseconds * 1e-9, now):
                 status = 'gimbal_feedback_stale'
             elif self.imu_required and (self.imu_stamp is None or
@@ -646,6 +682,7 @@ def main():
             print("NAV44 packets velocity,observation",node.cmd_pub.count,flush=True)
             # Allow the asynchronous publisher to deliver the final stop.
             time.sleep(.05)
+        node.cmd_pub.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
